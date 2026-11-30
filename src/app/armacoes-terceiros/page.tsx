@@ -8,20 +8,30 @@ type FrameRecord = {
   status:string; createdAt:string; servicePrice?:string|number|null;
 };
 function printHtmlDocument(html:string){
+ const overlay=document.createElement("div");
+ overlay.setAttribute("role","dialog");
+ overlay.setAttribute("aria-modal","true");
+ overlay.setAttribute("aria-label","Visualização do documento para impressão");
+ overlay.style.cssText="position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,.72);display:flex;flex-direction:column;padding:16px;box-sizing:border-box";
+ const bar=document.createElement("div");
+ bar.style.cssText="display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:10px;background:#fff;border-radius:10px 10px 0 0";
+ const print=document.createElement("button");
+ print.type="button";print.textContent="Imprimir / Salvar PDF";
+ print.style.cssText="padding:10px 16px;border:1px solid #b68b48;border-radius:8px;background:#b68b48;color:#fff;font-weight:600;cursor:pointer";
+ const close=document.createElement("button");
+ close.type="button";close.textContent="Fechar";
+ close.style.cssText="padding:10px 16px;border:1px solid #ddd;border-radius:8px;background:#fff;color:#222;cursor:pointer";
  const frame=document.createElement("iframe");
- frame.title="Documento para impressão";
- frame.style.cssText="position:fixed;inset:0;width:100%;height:100%;z-index:99999;border:0;background:#fff";
+ frame.title="Visualização do documento";
  frame.srcdoc=html;
- const cleanup=()=>{if(frame.parentNode)frame.remove()};
- frame.onload=()=>{
-  try{
-   frame.contentWindow?.addEventListener("afterprint",cleanup,{once:true});
-   frame.contentWindow?.focus();
-   window.setTimeout(()=>frame.contentWindow?.print(),250);
-   window.setTimeout(cleanup,120000);
-  }catch{cleanup();alert("Não foi possível imprimir automaticamente. Tente novamente pelo botão de impressão do documento.");}
- };
- document.body.appendChild(frame);
+ frame.style.cssText="flex:1;width:100%;min-height:0;border:0;background:#fff;border-radius:0 0 10px 10px";
+ const cleanup=()=>overlay.remove();
+ print.addEventListener("click",()=>{try{frame.contentWindow?.focus();frame.contentWindow?.print()}catch{alert("Não foi possível abrir a impressão. Feche a visualização e tente novamente.")}});
+ close.addEventListener("click",cleanup);
+ overlay.addEventListener("click",event=>{if(event.target===overlay)cleanup()});
+ bar.append(print,close);
+ overlay.append(bar,frame);
+ document.body.appendChild(overlay);
 }
 
 const statuses:Record<string,string>={RECEBIDA:"Recebida",EM_AVALIACAO:"Em avaliação",AGUARDANDO_CLIENTE:"Aguardando cliente",AUTORIZADA:"Autorizada",RECUSADA:"Recusada",CONCLUIDA:"Concluída"};
