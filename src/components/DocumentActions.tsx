@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createDocumentPdf, documentFilename, type DocumentPayload } from "@/lib/documents";
 
-export default function DocumentActions({ payload, compact = false }: { payload: DocumentPayload | (() => DocumentPayload); compact?: boolean }) {
+export default function DocumentActions({ payload, compact = false, previewLabel, saveLabel }: { payload: DocumentPayload | (() => DocumentPayload); compact?: boolean; previewLabel?: string; saveLabel?: string }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [previewUrl, setPreviewUrl] = useState("");
@@ -66,8 +66,8 @@ export default function DocumentActions({ payload, compact = false }: { payload:
 
   return <>
     <div style={{ display: "inline-flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-      <button type="button" className="secondary" disabled={busy} onClick={preview}>{busy ? "Gerando..." : compact ? "PDF" : "Visualizar PDF"}</button>
-      {!compact && <button type="button" className="secondary" disabled={busy} onClick={save}>Salvar PDF</button>}
+      <button type="button" className="secondary" disabled={busy} onClick={preview}>{busy ? "Gerando..." : previewLabel || (compact ? "PDF" : "Visualizar PDF")}</button>
+      {!compact && <button type="button" className="secondary" disabled={busy} onClick={save}>{saveLabel || "Salvar PDF"}</button>}
       {error && <span role="alert" style={{ color: "var(--danger, #b42318)", fontSize: 12 }}>{error}</span>}
     </div>
     {previewUrl && <div role="dialog" aria-modal="true" aria-label={previewTitle} style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(15,23,42,.72)", display: "flex", flexDirection: "column", padding: 16 }}>
