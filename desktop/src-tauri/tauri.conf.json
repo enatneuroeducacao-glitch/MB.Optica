@@ -21,7 +21,9 @@
       }
     ],
     "security": {
-      "capabilities": []
+      "capabilities": [
+        "default"
+      ]
     },
     "withGlobalTauri": true
   },
