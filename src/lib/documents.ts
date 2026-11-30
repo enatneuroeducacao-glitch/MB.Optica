@@ -144,7 +144,7 @@ export function buildSaleDocument(sale: any, format: DocumentFormat, title: "CUP
   if (!sale?.number || !sale?.createdAt) throw new Error("Venda sem numeração ou data de emissão.");
   if (!sale?.customer?.name) throw new Error("Venda sem cliente identificado.");
   if (!Array.isArray(sale.items) || sale.items.length === 0) throw new Error("Venda sem itens registrados.");
-  const items = sale.items.map((item: any) => {
+  const items: Array<{ description: string; quantity: number; unitPrice: number; lineTotal: number }> = sale.items.map((item: any) => {
     const quantity = Number(item.quantity);
     const unitPrice = Number(item.unitPrice ?? 0);
     const lineTotal = Number(item.total ?? quantity * unitPrice);
