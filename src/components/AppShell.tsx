@@ -143,14 +143,14 @@ export function AppShell({children,user}:{children:ReactNode;user:User}){
   if(user?.mustChangePassword){ router.replace("/primeiro-acesso"); return null; }
   async function handleUpdate(){
     const invoke=(window as any).__TAURI__?.core?.invoke;
-    if(!invoke){window.location.reload();return;}
+    if(!invoke){setNotice({title:"Atualizador indisponível",detail:"Esta execução não disponibilizou o serviço nativo de atualização. Nenhum dado foi alterado.",kind:"error"});return;}
     if(updateBusy)return;
     try{
       setUpdateBusy(true);
       const available=await invoke("check_for_update");
       if(!available){setNotice({title:"Sistema atualizado",detail:"Esta instalação já está na versão mais recente publicada.",kind:"success"});return;}
       const info=available as {version:string;notes?:string};
-      if(!window.confirm("Está disponível a versão "+info.version+".\\n\\nAntes da atualização será criado um backup completo do PostgreSQL. Deseja continuar?"))return;
+      if(!window.confirm("Está disponível a versão "+info.version+".\\n\\nAntes da atualização será criado um backup local do banco de dados. Deseja continuar?"))return;
       const result=await invoke("apply_update");
       setNotice({title:"Atualização concluída",detail:String(result),kind:"success"});
       window.setTimeout(()=>window.location.reload(),1800);
