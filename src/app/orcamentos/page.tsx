@@ -132,7 +132,7 @@ export default function Orcamentos(){
    <div className="row header"><span>Orçamento</span><span>Cliente</span><span>Data</span><span>Validade</span><span>Total</span><span>Status</span><span>Ações</span></div>
    {loading?<div style={{padding:20}}>Carregando...</div>:filtered.map(q=><div className="row" key={q.id}>
     <strong>ORC-{String(q.number).padStart(6,"0")}</strong><span>{q.customer?.name||"—"}</span><span>{dateBR(q.createdAt)}</span><span>{dateBR(q.validUntil)}</span><strong>{money(q.total)}</strong><span>{q.status}</span>
-    <div style={{display:"flex",gap:5,flexWrap:"wrap"}}><DocumentActions compact payload={buildQuoteDocument(q)} />{q.status!=="CONVERTIDO"&&q.status!=="CANCELADO"&&<button className="secondary" onClick={()=>changeStatus(q.id,q.status==="ABERTO"?"APROVADO":"ABERTO")}>{q.status==="ABERTO"?"Aprovar":"Reabrir"}</button>}{q.status!=="CONVERTIDO"&&q.status!=="CANCELADO"&&<button className="primary" onClick={()=>convert(q.id)}>Converter em O.S.</button>}</div>
+    <div style={{display:"flex",gap:5,flexWrap:"wrap"}}><DocumentActions compact payload={() => buildQuoteDocument(q)} />{q.status!=="CONVERTIDO"&&q.status!=="CANCELADO"&&<button className="secondary" onClick={()=>changeStatus(q.id,q.status==="ABERTO"?"APROVADO":"ABERTO")}>{q.status==="ABERTO"?"Aprovar":"Reabrir"}</button>}{q.status!=="CONVERTIDO"&&q.status!=="CANCELADO"&&<button className="primary" onClick={()=>convert(q.id)}>Converter em O.S.</button>}</div>
    </div>)}
    {!loading&&!filtered.length&&<div style={{padding:20,textAlign:"center",color:"var(--muted)"}}>Nenhum orçamento encontrado.</div>}
   </div></div>
