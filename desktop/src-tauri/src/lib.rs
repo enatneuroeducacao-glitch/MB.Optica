@@ -236,7 +236,24 @@ pub(crate) fn native_prepare(resource_dir: &Path, data_dir: &Path) -> Result<(),
         .env("STORE_STATE", "SC");
     let migration_output = migration.output().map_err(|e| format!("Falha ao executar migrações SQLite: {e}"))?;
     if !migration_output.status.success() {
-        return Err(format!("Migração SQLite falhou. O banco foi preservado: {}", String::from_utf8_lossy(&migration_output.stderr)));
+        // Prisma may write diagnostics to stdout or stderr depending on the
+        // failure stage. Preserve both streams and the exit code so the UI
+        // never shows an empty migration error.
+        let stdout = String::from_utf8_lossy(&migration_output.stdout);
+        let stderr = String::from_utf8_lossy(&migration_output.stderr);
+        let details = format!(
+            "Exit code: {:?}\nSTDOUT:\n{}\nSTDERR:\n{}",
+            migration_output.status.code(),
+            stdout.trim(),
+            stderr.trim()
+        );
+        let log_path = data_dir.join("migration.log");
+        let _ = fs::write(&log_path, &details);
+        return Err(format!(
+            "Migração SQLite falhou. O banco foi preservado.\n{}\nDiagnóstico salvo em: {}",
+            details,
+            log_path.display()
+        ));
     }
 
     let mut slot = NATIVE_SERVER_PROCESS.get_or_init(|| Mutex::new(None)).lock()
