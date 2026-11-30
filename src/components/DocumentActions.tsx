@@ -11,9 +11,10 @@ export default function DocumentActions({ payload, compact = false }: { payload:
     setError("");
     setBusy(true);
     try {
-      const blob = createDocumentPdf(payload);
+      const document = typeof payload === "function" ? payload() : payload;
+      const blob = createDocumentPdf(document);
       setBusy(false);
-      return blob;
+      return { blob, document };
     } catch (cause) {
       setBusy(false);
       setError(cause instanceof Error ? cause.message : "Não foi possível gerar o documento.");
@@ -24,17 +25,18 @@ export default function DocumentActions({ payload, compact = false }: { payload:
   const preview = () => {
     const tab = window.open("", "_blank");
     if (!tab) { setError("O navegador bloqueou a visualização. Permita a abertura de nova aba."); return; }
-    const blob = prepare();
-    if (!blob) { tab.close(); return; }
-    const url = URL.createObjectURL(blob);
+    const prepared = prepare();
+    if (!prepared) { tab.close(); return; }
+    const url = URL.createObjectURL(prepared.blob);
+    tab.document.title = documentFilename(prepared.document);
     tab.location.href = url;
-    tab.document.title = documentFilename(payload);
+    tab.addEventListener("pagehide", () => URL.revokeObjectURL(url), { once: true });
   };
 
   const save = () => {
-    const blob = prepare();
-    if (!blob) return;
-    const url = URL.createObjectURL(blob);
+    const prepared = prepare();
+    if (!prepared) return;
+    const url = URL.createObjectURL(prepared.blob);
     const anchor = document.createElement("a");
     anchor.href = url;
     anchor.download = documentFilename(prepared.document);
