@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import DocumentActions from "@/components/DocumentActions";
 import {useEffect,useState} from "react";
 const n=(v:any)=>Number(v||0);
 const money=(v:any)=>n(v).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
@@ -15,11 +16,58 @@ export default function Relatorios(){
  useEffect(()=>{fetch("/api/gestao/indicadores",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(setManagement).catch(()=>{})},[]);
  if(!d)return <section className="page"><div className="panel"><div className="panel-heading"><div><h2>Gerando relatórios...</h2><p>Consolidando todos os módulos.</p></div></div></div></section>;
  const s=d.summary,inc=d.inconsistencies||[];
+ const reportPdf=()=>({
+  format:"A4" as const,
+  store:{name:"MB ÓPTICA",subtitle:"Gestão inteligente · Relatório consolidado"},
+  title:"RELATÓRIO GERENCIAL",
+  number:"REL-"+new Date(d.generatedAt||Date.now()).toISOString().replace(/[-:T.Z]/g,"").slice(0,14),
+  issuedAt:d.generatedAt||new Date(),
+  sections:[
+   {title:"Indicadores gerais",fields:[
+    {label:"Clientes ativos",value:String(s.activeCustomers??0)},
+    {label:"Produtos cadastrados",value:String(s.products??0)},
+    {label:"Vendas consideradas",value:String(s.sales??0)},
+    {label:"Faturamento",value:money(s.saleTotal)},
+    {label:"Custo das vendas",value:money(s.saleCost)},
+    {label:"Margem bruta",value:money(s.grossMargin)},
+    {label:"Ordens de serviço",value:String(s.orders??0)},
+    {label:"Orçamentos",value:String(s.quotes??0)}
+   ]},
+   {title:"Financeiro e caixa",fields:[
+    {label:"Contas a receber em aberto",value:money(s.receivable)},
+    {label:"Contas a pagar em aberto",value:money(s.payable)},
+    {label:"Recebimentos registrados",value:money(s.received)},
+    {label:"Pagamentos registrados",value:money(s.payablePaid)},
+    {label:"Saldo de caixa aberto",value:money(s.cashBalance)},
+    {label:"Caixas em aberto",value:String(s.openCash??0)}
+   ]},
+   {title:"Estoque e cadastros",fields:[
+    {label:"Itens com estoque baixo",value:String(s.lowStock??0)},
+    {label:"Itens sem estoque",value:String(s.zeroStock??0)},
+    {label:"Clientes cadastrados",value:String(s.customers??0)},
+    {label:"Fornecedores",value:String(d.suppliers?.total??0)}
+   ]},
+   {title:"Orçamentos e fiscal",fields:[
+    {label:"Orçamentos em aberto",value:String(d.quotes?.open??0)},
+    {label:"Orçamentos vencidos",value:String(d.quotes?.expired??0)},
+    {label:"Orçamentos convertidos",value:String(d.quotes?.converted??0)},
+    {label:"Documentos fiscais pendentes",value:String(s.fiscalPending??0)},
+    {label:"Documentos fiscais rejeitados",value:String(s.fiscalRejected??0)}
+   ]},
+   {title:"Integridade e auditoria",fields:[
+    {label:"Inconsistências identificadas",value:String(inc.length)},
+    {label:"Eventos de auditoria",value:String(s.auditEvents??0)}
+   ]},
+   ...(inc.length?[{title:"Inconsistências para conferência",paragraphs:inc.slice(0,80).map((x:any)=>String(x.severity||"")+" · "+String(x.type||"")+" · "+String(x.message||""))}]:[])
+  ],
+  table:{columns:["Mês","Vendas","Faturamento"],rows:(d.sales?.monthly||[]).map((x:any)=>[String(x.month),String(x.sales),money(x.total)])},
+  footer:"Relatório gerado pelo MB Gestão Inteligente a partir dos dados disponíveis no banco local no momento da emissão. Conferir os registros de origem antes de decisões contábeis ou fiscais."
+ });
  const download=()=>{const b=new Blob([JSON.stringify(d,null,2)],{type:"application/json"}),u=URL.createObjectURL(b),a=document.createElement("a");a.href=u;a.download="mb-optica-relatorios.json";a.click();URL.revokeObjectURL(u)};
  const downloadBackup=()=>{const payload={schema:"mb-optica.relatorios-backup.v1",generatedAt:new Date().toISOString(),notice:"Exportação dos dados carregados em Relatórios; não substitui backup integral do banco de dados.",reports:d,historicalBilling,manualHistorical,legacySales};const b=new Blob([JSON.stringify(payload,null,2)],{type:"application/json"}),u=URL.createObjectURL(b),a=document.createElement("a");a.href=u;a.download="mb-optica-backup-relatorios-"+new Date().toISOString().slice(0,10)+".json";a.click();URL.revokeObjectURL(u)};
  const row=(a:any,b:any,c:any="",e:any="")=><div className="report-row"><span>{a}</span><span>{b}</span><span>{c}</span><strong>{e}</strong></div>;
  return <section className="page reports-page">
- <div className="page-heading"><div><span className="eyebrow">GESTÃO INTELIGENTE</span><h1>Relatórios</h1><p>Informações completas do sistema, desempenho, rastreabilidade e integridade.</p></div><div className="report-actions"><Link className="secondary" href="/relatorios/comparativo">📊 Análise comparativa</Link><button className="secondary" onClick={()=>window.print()}>🖨 Imprimir</button><button className="secondary" onClick={downloadBackup} title="Exporta os dados carregados nos relatórios; não é backup integral do banco.">⇩ Backup de relatórios (JSON)</button><button className="primary" onClick={download}>⇩ Exportar</button></div></div>
+ <div className="page-heading"><div><span className="eyebrow">GESTÃO INTELIGENTE</span><h1>Relatórios</h1><p>Informações completas do sistema, desempenho, rastreabilidade e integridade.</p></div><div className="report-actions"><Link className="secondary" href="/relatorios/comparativo">📊 Análise comparativa</Link><button className="secondary" onClick={()=>window.print()}>🖨 Imprimir</button><DocumentActions payload={reportPdf} /><button className="secondary" onClick={downloadBackup} title="Exporta os dados carregados nos relatórios; não é backup integral do banco.">⇩ Backup de relatórios (JSON)</button><button className="primary" onClick={download}>⇩ Exportar</button></div></div>
  {inc.length?<div className="report-alert"><div><b>⚠ {inc.length} inconsistência(s)</b><span>Existem registros que precisam de conferência.</span></div><button className="secondary" onClick={()=>setTab("INCONSISTÊNCIAS")}>Ver alertas</button></div>:<div className="report-ok">✓ Nenhuma inconsistência automática encontrada.</div>}
  <div className="report-tabs">{tabs.map(x=><button key={x} className={tab===x?"active":""} onClick={()=>setTab(x)}>{x}</button>)}</div>
  {tab==="VISÃO"&&(()=>{
