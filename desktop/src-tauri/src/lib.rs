@@ -291,7 +291,7 @@ pub(crate) fn native_prepare(resource_dir: &Path, data_dir: &Path) -> Result<(),
 }
 
 #[tauri::command]
-pub fn get_bootstrap_token(app: tauri::AppHandle) -> Result<String, String> {
+pub fn read_first_admin_token(app: tauri::AppHandle) -> Result<String, String> {
     if !NATIVE_MODE {
         return Err("O token automático só está disponível na instalação SQLite nativa.".into());
     }
@@ -401,7 +401,7 @@ pub fn run() {
             backup::backup_database,
             backup::restore_database,
             backup::adopt_existing_database,
-            get_bootstrap_token,
+            read_first_admin_token,
             updater::check_for_update,
             updater::apply_update
         ]);
