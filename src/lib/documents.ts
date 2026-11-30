@@ -290,6 +290,89 @@ export function buildOpticalOrderDocument(order: any): DocumentPayload {
   };
 }
 
+
+export function buildFinancialSummaryDocument(accounts: any[], summary: any): DocumentPayload {
+  if (!Array.isArray(accounts)) throw new Error("Não foi possível carregar os títulos financeiros.");
+  const rows = accounts.map((account: any) => {
+    const amount = Number(account.amount);
+    const paid = Number(account.paidAmount || 0);
+    if (!Number.isFinite(amount) || !Number.isFinite(paid) || amount < 0 || paid < 0 || paid > amount + 0.05) {
+      throw new Error("Existe título financeiro com valor inválido ou liquidação superior ao valor original. Confira a conciliação antes de emitir.");
+    }
+    const due = account.dueDate ? new Date(account.dueDate).toLocaleDateString("pt-BR") : "—";
+    return [
+      account.type === "PAGAR" ? "A pagar" : "A receber",
+      String(account.description || "Lançamento"),
+      String(account.customer?.name || account.supplier?.name || "—"),
+      due,
+      amount.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }),
+      paid.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }),
+      Math.max(0, amount - paid).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })
+    ];
+  });
+  return {
+    format: "A4",
+    store: { name: "MB ÓPTICA", subtitle: "Demonstrativo financeiro — dados do banco local" },
+    title: "DEMONSTRATIVO FINANCEIRO",
+    number: "FIN-" + new Date().toISOString().replace(/[-:T.Z]/g, "").slice(0, 14),
+    issuedAt: new Date(),
+    sections: [{
+      title: "Resumo financeiro",
+      fields: [
+        { label: "A receber em aberto", value: Number(summary?.receivable || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) },
+        { label: "A pagar em aberto", value: Number(summary?.payable || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) },
+        { label: "Recebido hoje", value: Number(summary?.todayReceived || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) },
+        { label: "Saldo de caixa", value: Number(summary?.cashBalance || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) },
+        { label: "Títulos incluídos", value: String(accounts.length) }
+      ]
+    }],
+    table: { columns: ["Tipo", "Descrição", "Cliente/fornecedor", "Vencimento", "Valor", "Pago", "Saldo"], rows },
+    footer: "Demonstrativo gerencial. Os valores refletem os títulos carregados do banco de dados no momento da emissão e não substituem escrituração ou documentos fiscais."
+  };
+}
+
+export function buildPayrollDocument(record: any): DocumentPayload {
+  if (!record?.id || !record?.personName || !record?.competence) throw new Error("Registro de folha sem identificação, pessoa ou competência.");
+  const gross = Number(record.grossAmount);
+  const net = Number(record.netAmount);
+  const totalCost = Number(record.totalCost);
+  if (![gross, net, totalCost].every(Number.isFinite) || gross < 0 || net < 0 || totalCost < 0 || net > gross + 0.05) {
+    throw new Error("Os valores do demonstrativo de folha estão inconsistentes.");
+  }
+  const inss = Number(record.inssAmount ?? record.inss ?? 0);
+  const irrf = Number(record.irrfAmount ?? record.irrf ?? 0);
+  const other = Number(record.otherDiscounts || 0);
+  const competence = new Date(record.competence);
+  return {
+    format: "A4",
+    store: { name: "MB ÓPTICA", subtitle: "Demonstrativo financeiro de remuneração" },
+    title: record.type === "PROLABORE" ? "DEMONSTRATIVO DE PRÓ-LABORE" : "DEMONSTRATIVO DE SALÁRIO",
+    number: "FOL-" + String(record.id).slice(0, 12),
+    issuedAt: record.createdAt || record.competence,
+    customer: [
+      { label: "Pessoa", value: record.personName },
+      { label: "Função", value: record.role || "Não informada" },
+      { label: "Competência", value: competence.toLocaleDateString("pt-BR", { month: "long", year: "numeric" }) },
+      { label: "Situação", value: record.status || "Não informada" }
+    ],
+    sections: [{
+      title: "Composição",
+      fields: [
+        { label: "Remuneração bruta", value: gross.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) },
+        { label: "INSS", value: inss.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) },
+        { label: "IRRF", value: irrf.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) },
+        { label: "Outros descontos", value: other.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) },
+        { label: "Observações", value: record.notes || "—" }
+      ]
+    }],
+    totals: [
+      { label: "LÍQUIDO", value: net.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }), emphasis: true },
+      { label: "Custo total estimado", value: totalCost.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) }
+    ],
+    footer: "Demonstrativo gerencial do MB Gestão. Não substitui recibo oficial, eSocial, DCTFWeb ou orientação contábil."
+  };
+}
+
 export function createDocumentPdf(payload: DocumentPayload): Blob {
   validateDocumentPayload(payload);
   const thermal = payload.format === "THERMAL_58MM";
