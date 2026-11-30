@@ -1,11 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createDocumentPdf, documentFilename, type DocumentPayload } from "@/lib/documents";
 
 export default function DocumentActions({ payload, compact = false }: { payload: DocumentPayload | (() => DocumentPayload); compact?: boolean }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState("");
+  const [previewTitle, setPreviewTitle] = useState("Documento PDF");
+  const frameRef = useRef<HTMLIFrameElement>(null);
+
+  useEffect(() => () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
 
   const prepare = (): { blob: Blob; document: DocumentPayload } | null => {
     setError("");
@@ -23,14 +30,25 @@ export default function DocumentActions({ payload, compact = false }: { payload:
   };
 
   const preview = () => {
-    const tab = window.open("", "_blank");
-    if (!tab) { setError("O navegador bloqueou a visualização. Permita a abertura de nova aba."); return; }
     const prepared = prepare();
-    if (!prepared) { tab.close(); return; }
+    if (!prepared) return;
     const url = URL.createObjectURL(prepared.blob);
-    tab.document.title = documentFilename(prepared.document);
-    tab.location.href = url;
-    tab.addEventListener("pagehide", () => URL.revokeObjectURL(url), { once: true });
+    setPreviewTitle(documentFilename(prepared.document));
+    setPreviewUrl(url);
+  };
+
+  const closePreview = () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl("");
+  };
+
+  const printPreview = () => {
+    try {
+      frameRef.current?.contentWindow?.focus();
+      frameRef.current?.contentWindow?.print();
+    } catch {
+      setError("Não foi possível abrir a impressão deste documento. Use Salvar PDF e imprima o arquivo salvo.");
+    }
   };
 
   const save = () => {
@@ -46,9 +64,21 @@ export default function DocumentActions({ payload, compact = false }: { payload:
     window.setTimeout(() => URL.revokeObjectURL(url), 30000);
   };
 
-  return <div style={{ display: "inline-flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-    <button type="button" className="secondary" disabled={busy} onClick={preview}>{busy ? "Gerando..." : compact ? "PDF" : "Visualizar PDF"}</button>
-    {!compact && <button type="button" className="secondary" disabled={busy} onClick={save}>Salvar PDF</button>}
-    {error && <span role="alert" style={{ color: "var(--danger, #b42318)", fontSize: 12 }}>{error}</span>}
-  </div>;
+  return <>
+    <div style={{ display: "inline-flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+      <button type="button" className="secondary" disabled={busy} onClick={preview}>{busy ? "Gerando..." : compact ? "PDF" : "Visualizar PDF"}</button>
+      {!compact && <button type="button" className="secondary" disabled={busy} onClick={save}>Salvar PDF</button>}
+      {error && <span role="alert" style={{ color: "var(--danger, #b42318)", fontSize: 12 }}>{error}</span>}
+    </div>
+    {previewUrl && <div role="dialog" aria-modal="true" aria-label={previewTitle} style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(15,23,42,.72)", display: "flex", flexDirection: "column", padding: 16 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 14px", background: "var(--surface, #fff)", borderRadius: "10px 10px 0 0" }}>
+        <strong style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{previewTitle}</strong>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button type="button" className="secondary" onClick={printPreview}>Imprimir</button>
+          <button type="button" className="secondary" onClick={closePreview}>Fechar</button>
+        </div>
+      </div>
+      <iframe ref={frameRef} title={previewTitle} src={previewUrl} style={{ flex: 1, width: "100%", minHeight: 0, border: 0, background: "#fff", borderRadius: "0 0 10px 10px" }} />
+    </div>}
+  </>;
 }
