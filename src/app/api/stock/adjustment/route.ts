@@ -38,7 +38,9 @@ export async function POST(req:Request){
     if(remaining>0)throw new Error("Estoque insuficiente para o ajuste");
    }
 
-   const movement=await tx.stockMovement.create({data:{productId:product.id,type:"AJUSTE",quantity,unitCost:direction==="ENTRADA"?Number(b.cost??product.cost):undefined,reference:"AJUSTE",referenceId:lotId,notes:b.reason?String(b.reason).trim():"Ajuste de estoque",lotLinks:direction==="SAIDA"?{create:consumed}:undefined}});
+   // Store the movement with its real stock-flow direction. The dashboard and stock
+   // balances classify SAIDA as negative; AJUSTE is historically treated as positive.
+   const movement=await tx.stockMovement.create({data:{productId:product.id,type:direction==="SAIDA"?"SAIDA":"AJUSTE",quantity,unitCost:direction==="ENTRADA"?Number(b.cost??product.cost):undefined,reference:"AJUSTE",referenceId:lotId,notes:b.reason?String(b.reason).trim():"Ajuste de estoque",lotLinks:direction==="SAIDA"?{create:consumed}:undefined}});
    if(lotId)await tx.stockMovementLot.create({data:{movementId:movement.id,lotId,quantity}});
    await writeAudit(tx,{action:"CREATE",entity:"StockMovement",entityId:movement.id,userId:actor.id,metadata:{type:"AJUSTE",direction,quantity,consumed,lotId}});
    const siteSync=await enqueuePublishedProductStockSync(tx,product.id);
