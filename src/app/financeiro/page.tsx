@@ -3,6 +3,8 @@
 import {useEffect,useMemo,useState} from "react";
 import {useRealtimeRefresh} from "@/lib/use-realtime-refresh";
 import {StatCard} from "@/components/StatCard";
+import DocumentActions from "@/components/DocumentActions";
+import {buildFinancialSummaryDocument,buildPayrollDocument} from "@/lib/documents";
 
 type AccountForm={type:"RECEBER"|"PAGAR";category:string;classification:string;supplierId:string;description:string;amount:string;dueDate:string;notes:string};
 type Settlement={id:string;amount:number|string;paidAt:string;method?:string|null;paymentMethod?:{name:string}|null;reference?:string|null;cardFeeAmount?:number|string|null;cardNetAmount?:number|string|null;reversedAt?:string|null};
@@ -59,7 +61,7 @@ export default function Financeiro(){
  const close=async()=>{try{const d=await api({action:"CLOSE_CASH"});setMsg("Caixa fechado. Saldo esperado: "+money(d.expected));await load()}catch(e:any){setMsg(e.message)}};
 
  return <section className="page finance-center">
-  <div className="page-heading"><div><span className="eyebrow">CENTRO FINANCEIRO</span><h1>Financeiro</h1><p>Visão integrada de vendas, recebíveis, pagamentos e caixa da óptica.</p></div><button className="primary" onClick={()=>setTab("LANÇAR")}>+ Novo lançamento</button></div>
+  <div className="page-heading"><div><span className="eyebrow">CENTRO FINANCEIRO</span><h1>Financeiro</h1><p>Visão integrada de vendas, recebíveis, pagamentos e caixa da óptica.</p></div><div className="sales-actions"><DocumentActions payload={() => buildFinancialSummaryDocument(accounts,summary)} /><button className="primary" onClick={()=>setTab("LANÇAR")}>+ Novo lançamento</button></div></div>
 
   <div className="stats"><StatCard label="A receber" value={money(summary.receivable)} detail="saldo aberto"/><StatCard label="A pagar" value={money(summary.payable)} detail="obrigações abertas"/><StatCard label="Recebido hoje" value={money(summary.todayReceived)} detail="pagamentos registrados"/><StatCard label="Saldo de caixa" value={money(summary.cashBalance)} detail={openCash?"caixa aberto":"caixa fechado"}/><StatCard label="Perdas / incobráveis" value={money(summary.writtenOff)} detail="não disponíveis para o caixa"/></div>
   <div className="finance-tabs">{["VISÃO","FATURAMENTO HISTÓRICO","RECEBER","PAGAR","HISTÓRICO","CONCILIAÇÃO","CAIXA","LANÇAR","FOLHA / PRÓ-LABORE"].map(x=><button key={x} className={tab===x?"active":""} onClick={()=>setTab(x)}>{x}</button>)}</div>
@@ -141,7 +143,7 @@ export default function Financeiro(){
    </div>
    <div className="panel">
     <div className="panel-heading"><div><h2>Folhas emitidas</h2><p>Histórico de pró-labore e salários registrados no MB Gestão.</p></div></div>
-    <div className="finance-list">{payrollRecords.length?payrollRecords.map((r:any)=><div key={r.id}><span><b>{r.personName}</b> · {r.type==="PROLABORE"?"Pró-labore":"Salário"} · {new Date(r.competence).toLocaleDateString("pt-BR",{month:"2-digit",year:"numeric"})}<br/><small>{r.status} · líquido {money(r.netAmount)} · custo {money(r.totalCost)}</small></span><strong>{money(r.grossAmount)}</strong><span className="payroll-row-actions">{r.status==="EMITIDA"&&<button className="secondary" onClick={()=>payPayroll(r.id)}>Marcar paga</button>}{r.status!=="PAGA"&&r.status!=="CANCELADA"&&<button className="secondary" onClick={()=>cancelPayroll(r.id)}>Cancelar</button>}</span></div>):<div><span>Nenhuma folha emitida ainda.</span></div>}</div>
+    <div className="finance-list">{payrollRecords.length?payrollRecords.map((r:any)=><div key={r.id}><span><b>{r.personName}</b> · {r.type==="PROLABORE"?"Pró-labore":"Salário"} · {new Date(r.competence).toLocaleDateString("pt-BR",{month:"2-digit",year:"numeric"})}<br/><small>{r.status} · líquido {money(r.netAmount)} · custo {money(r.totalCost)}</small></span><strong>{money(r.grossAmount)}</strong><span className="payroll-row-actions"><DocumentActions compact payload={() => buildPayrollDocument(r)} />{r.status==="EMITIDA"&&<button className="secondary" onClick={()=>payPayroll(r.id)}>Marcar paga</button>}{r.status!=="PAGA"&&r.status!=="CANCELADA"&&<button className="secondary" onClick={()=>cancelPayroll(r.id)}>Cancelar</button>}</span></div>):<div><span>Nenhuma folha emitida ainda.</span></div>}</div>
    </div>
    <div className="payroll-note"><b>Atenção:</b> o valor recomendado é uma regra de gestão financeira do MB Gestão, não uma determinação legal de salário. Para pró-labore, o valor deve ser compatível com as funções exercidas e validado com a contabilidade, inclusive quanto ao regime tributário e contribuições.</div>
   </div>}
