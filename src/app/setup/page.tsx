@@ -13,7 +13,7 @@ export default function SetupPage() {
     }).__TAURI__;
     const invoke = tauri?.core?.invoke;
     if (!invoke) return;
-    void invoke("get_bootstrap_token")
+    void invoke("read_first_admin_token")
       .then(token => setForm(current => ({ ...current, token })))
       .catch(() => {
         // Outside the native SQLite installer, the administrator may enter
