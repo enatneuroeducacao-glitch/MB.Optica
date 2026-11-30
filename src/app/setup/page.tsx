@@ -1,11 +1,25 @@
 "use client";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 export default function SetupPage() {
   const router = useRouter();
   const [form, setForm] = useState({ token:"", name:"", email:"", password:"", confirm:"" });
   const [error, setError] = useState(""); const [done, setDone] = useState(false); const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const tauri = (window as Window & {
+      __TAURI__?: { core?: { invoke?: (command: string) => Promise<string> } };
+    }).__TAURI__;
+    const invoke = tauri?.core?.invoke;
+    if (!invoke) return;
+    void invoke("get_bootstrap_token")
+      .then(token => setForm(current => ({ ...current, token })))
+      .catch(() => {
+        // Outside the native SQLite installer, the administrator may enter
+        // the bootstrap token supplied by the deployment environment.
+      });
+  }, []);
 
   async function submit(event: FormEvent) {
     event.preventDefault(); setError("");
