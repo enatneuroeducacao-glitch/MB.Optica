@@ -139,6 +139,157 @@ export function buildQuoteDocument(quote: any): DocumentPayload {
   };
 }
 
+
+export function buildSaleDocument(sale: any, format: DocumentFormat, title: "CUPOM NÃO FISCAL" | "RECIBO"): DocumentPayload {
+  if (!sale?.number || !sale?.createdAt) throw new Error("Venda sem numeração ou data de emissão.");
+  if (!sale?.customer?.name) throw new Error("Venda sem cliente identificado.");
+  if (!Array.isArray(sale.items) || sale.items.length === 0) throw new Error("Venda sem itens registrados.");
+  const items = sale.items.map((item: any) => {
+    const quantity = Number(item.quantity);
+    const unitPrice = Number(item.unitPrice ?? 0);
+    const lineTotal = Number(item.total ?? quantity * unitPrice);
+    if (![quantity, unitPrice, lineTotal].every(Number.isFinite) || quantity <= 0 || unitPrice < 0 || lineTotal < 0) {
+      throw new Error("A venda contém item com quantidade ou valor inválido.");
+    }
+    return { description: String(item.description || "Item"), quantity, unitPrice, lineTotal };
+  });
+  const subtotal = Number(sale.subtotal ?? items.reduce((sum: number, item: any) => sum + item.lineTotal, 0));
+  const discount = Number(sale.discount || 0);
+  const surcharge = Number(sale.surcharge || 0);
+  const total = Number(sale.total);
+  const paid = (sale.payments || []).filter((p: any) => !p.reversedAt).reduce((sum: number, p: any) => sum + Number(p.amount || 0), 0);
+  if (![subtotal, discount, surcharge, total, paid].every(Number.isFinite)) throw new Error("A venda contém valores financeiros inválidos.");
+  const computedTotal = Math.max(0, subtotal - discount + surcharge);
+  const payments = (sale.payments || []).filter((p: any) => !p.reversedAt);
+  return {
+    format,
+    store: { name: "MB ÓPTICA", subtitle: "Gestão inteligente" },
+    title,
+    number: "VEN-" + String(sale.number).padStart(6, "0"),
+    issuedAt: sale.createdAt,
+    customer: [
+      { label: "Cliente", value: sale.customer.name },
+      { label: "CPF/CNPJ", value: sale.customer.cpfCnpj || "Não informado" },
+      { label: "Vendedor", value: sale.seller?.name || "Não informado" }
+    ],
+    table: {
+      columns: format === "THERMAL_58MM" ? ["Item", "Qtd.", "Total"] : ["Descrição", "Qtd.", "Unitário", "Total"],
+      rows: items.map(item => format === "THERMAL_58MM"
+        ? [item.description, item.quantity.toLocaleString("pt-BR"), item.lineTotal.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })]
+        : [item.description, item.quantity.toLocaleString("pt-BR"), item.unitPrice.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }), item.lineTotal.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })])
+    },
+    sections: [{
+      title: "Pagamentos",
+      paragraphs: payments.length
+        ? payments.map((p: any) => String(p.method?.name || "Pagamento") + ": " + Number(p.amount || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }))
+        : ["Nenhum pagamento registrado."]
+    }],
+    totals: [
+      { label: "Subtotal", value: subtotal.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) },
+      { label: "Desconto", value: discount.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) },
+      { label: "Acréscimo", value: surcharge.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) },
+      { label: "TOTAL", value: total.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }), emphasis: true },
+      { label: "Pago", value: paid.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) },
+      { label: "Saldo", value: Math.max(0, total - paid).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) }
+    ],
+    footer: "Documento comercial não fiscal. Obrigado pela preferência.",
+    validation: { computedTotal, declaredTotal: total }
+  };
+}
+
+export function buildFrameAdaptationDocument(sale: any): DocumentPayload {
+  const order = sale?.frameAdaptationOrder;
+  if (!order) throw new Error("Esta venda não possui ordem de montagem vinculada.");
+  if (!sale?.customer?.name || !order.number) throw new Error("A ordem de montagem não possui cliente ou numeração.");
+  return {
+    format: "A4",
+    store: { name: "MB ÓPTICA", subtitle: "Ordem de serviço para montagem e adaptação" },
+    title: "ORDEM DE SERVIÇO — MONTAGEM",
+    number: "OS-MONT-" + String(order.number).padStart(6, "0"),
+    issuedAt: sale.createdAt,
+    customer: [
+      { label: "Cliente", value: sale.customer.name },
+      { label: "CPF/CNPJ", value: sale.customer.cpfCnpj || "Não informado" },
+      { label: "Telefone", value: sale.customer.phone || "Não informado" },
+      { label: "Venda", value: "#" + sale.number },
+      { label: "Vendedor", value: sale.seller?.name || "Não informado" }
+    ],
+    sections: [
+      { title: "Identificação e controle", fields: [
+        { label: "Laboratório", value: order.laboratory || "Não informado" },
+        { label: "Data da venda", value: new Date(sale.createdAt).toLocaleString("pt-BR") }
+      ]},
+      { title: "Armações", fields: [
+        { label: "Armação anterior", value: order.oldFrameDescription || "Não informada" },
+        { label: "Armação nova", value: order.newFrameDescription || "Não informada" },
+        { label: "Condição registrada", value: order.frameCondition || "Não avaliada" },
+        { label: "Danos preexistentes", value: order.preexistingDamage || "Não informado" }
+      ]},
+      { title: "Lentes e serviço", fields: [
+        { label: "Origem das lentes", value: order.lensSource === "LOJA" ? "Lentes fornecidas pela loja" : "Lentes pertencentes ao cliente" },
+        { label: "Receita", value: order.prescriptionStatus === "COM_RECEITA" ? "Receita apresentada" : order.prescriptionStatus === "DADOS_CLIENTE" ? "Dados informados pelo cliente" : "Sem receita apresentada" },
+        { label: "Tipo de lente", value: order.lensType || "Não informado" },
+        { label: "Grau / dados", value: order.lensDegreeInfo || "Não informado" },
+        { label: "Serviço", value: order.serviceType || "Não informado" },
+        { label: "Cliente ciente", value: order.customerAcknowledged ? "Sim" : "Não confirmado" }
+      ]},
+      { title: "Observações técnicas", paragraphs: [String(order.inspectionNotes || "Sem observações."), "Referências/fotos: " + String(order.photoReferences || "Não informadas")] }
+    ],
+    footer: "Documento de controle de serviço — MB Óptica."
+  };
+}
+
+export function buildOpticalOrderDocument(order: any): DocumentPayload {
+  if (!order?.customer?.name || !order?.number) throw new Error("Pedido sem cliente ou numeração.");
+  const prescription = order.prescription;
+  const eyeFields = (side: "od" | "oe") => [
+    ["ESF", prescription?.[side + "Sphere"]], ["CIL", prescription?.[side + "Cylinder"]],
+    ["EIXO", prescription?.[side + "Axis"]], ["ADD", prescription?.[side + "Add"]],
+    ["PRISMA", prescription?.[side + "Prism"]], ["BASE", prescription?.[side + "Base"]],
+    ["DNP", prescription?.[side + "Dnp"]], ["ALTURA", prescription?.[side + "Height"]]
+  ].map(([label, value]) => String(label) + ": " + String(value ?? "—")).join(" · ");
+  const items = Array.isArray(order.items) ? order.items : [];
+  if (!items.length) throw new Error("O pedido não possui itens. A emissão foi bloqueada.");
+  return {
+    format: "A4",
+    store: { name: "MB ÓPTICA", subtitle: "Pedido ao laboratório e ordem de serviço" },
+    title: "PEDIDO / ORDEM DE SERVIÇO",
+    number: "OS-" + String(order.number).padStart(6, "0"),
+    issuedAt: order.createdAt,
+    customer: [
+      { label: "Cliente", value: order.customer.name },
+      { label: "CPF/CNPJ", value: order.customer.cpfCnpj || "Não informado" },
+      { label: "Telefone", value: order.customer.phone || "Não informado" },
+      { label: "Laboratório", value: order.laboratory || "Não informado" }
+    ],
+    sections: [
+      { title: "Prazos e situação", fields: [
+        { label: "Entrega prevista", value: order.dueDate ? new Date(order.dueDate).toLocaleDateString("pt-BR") : "Não informada" },
+        { label: "Status", value: String(order.status || "Não informado").replaceAll("_", " ") },
+        { label: "Receita", value: prescription?.professional || "Não vinculada" },
+        { label: "Data da receita", value: prescription?.date ? new Date(prescription.date).toLocaleDateString("pt-BR") : "—" }
+      ]},
+      { title: "Prescrição — OD", paragraphs: [eyeFields("od")] },
+      { title: "Prescrição — OE", paragraphs: [eyeFields("oe")] },
+      { title: "Medidas e observações", fields: [
+        { label: "DP total", value: prescription?.pdTotal ?? "—" },
+        { label: "Observações", value: order.notes || prescription?.notes || "Sem observações." }
+      ]}
+    ],
+    table: {
+      columns: ["Descrição", "Tipo", "Olho", "Qtd.", "Total"],
+      rows: items.map((item: any) => {
+        const quantity = Number(item.quantity);
+        const unitPrice = Number(item.unitPrice);
+        if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(unitPrice) || unitPrice < 0) throw new Error("Item do pedido contém quantidade ou valor inválido.");
+        return [String(item.description || "Item"), String(item.kind || "—"), String(item.eye || "—"), quantity.toLocaleString("pt-BR"), (quantity * unitPrice).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })];
+      })
+    },
+    totals: [{ label: "TOTAL DO PEDIDO", value: Number(order.total || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }), emphasis: true }],
+    footer: "Documento de produção e atendimento — MB Óptica."
+  };
+}
+
 export function createDocumentPdf(payload: DocumentPayload): Blob {
   validateDocumentPayload(payload);
   const thermal = payload.format === "THERMAL_58MM";
