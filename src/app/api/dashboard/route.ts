@@ -13,7 +13,7 @@ export async function GET(){
       db.customer.count({where:{active:true}}),
       db.product.findMany({where:{active:true},select:{id:true,minimumStock:true,movements:{select:{type:true,quantity:true}}}}),
       db.opticalOrder.findMany({where:{status:{notIn:["ENTREGUE","CANCELADO","DEVOLVIDO"]}},include:{customer:{select:{name:true}}},orderBy:{createdAt:"desc"},take:8}),
-      db.account.findMany({where:{type:"RECEBER",status:{in:["PENDENTE","PARCIAL"]}},select:{amount:true,paidAmount:true}}),
+      db.account.findMany({where:{type:"RECEBER",status:{in:["PENDENTE","PARCIAL"]},writtenOffAt:null},select:{amount:true,paidAmount:true}}),
       db.account.findMany({where:{type:"PAGAR",status:{in:["PENDENTE","PARCIAL"]}},select:{amount:true,paidAmount:true}}),
       db.sale.findMany({where:{canceled:false,createdAt:{gte:today,lt:tomorrow}},select:{total:true,payments:{select:{amount:true,reversedAt:true}}}}),
       db.appointment.findMany({where:{scheduledAt:{gte:today,lt:tomorrow},status:{notIn:["CANCELADO","CONCLUIDO"]}},include:{customer:{select:{name:true}}},orderBy:{scheduledAt:"asc"},take:8}),
