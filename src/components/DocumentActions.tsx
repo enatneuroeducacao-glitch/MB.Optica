@@ -3,11 +3,11 @@
 import { useState } from "react";
 import { createDocumentPdf, documentFilename, type DocumentPayload } from "@/lib/documents";
 
-export default function DocumentActions({ payload, compact = false }: { payload: DocumentPayload; compact?: boolean }) {
+export default function DocumentActions({ payload, compact = false }: { payload: DocumentPayload | (() => DocumentPayload); compact?: boolean }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const prepare = () => {
+  const prepare = (): { blob: Blob; document: DocumentPayload } | null => {
     setError("");
     setBusy(true);
     try {
@@ -37,7 +37,7 @@ export default function DocumentActions({ payload, compact = false }: { payload:
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = documentFilename(payload);
+    anchor.download = documentFilename(prepared.document);
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
