@@ -4,7 +4,7 @@ use rusqlite::{Connection, OpenFlags};
 
 #[tauri::command]
 pub fn read_first_admin_token(app: tauri::AppHandle) -> Result<String, String> {
-    if !NATIVE_MODE {
+    if !cfg!(mb_gestao_native_mode) {
         return Err("O token automático só está disponível na instalação SQLite nativa.".into());
     }
     let data_dir = app.path().app_data_dir()
