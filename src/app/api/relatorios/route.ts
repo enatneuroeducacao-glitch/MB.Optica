@@ -2,16 +2,15 @@ import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
 import {requireRoleAndPermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
+import {startOfBusinessDay,startOfBusinessMonth,businessMonthKey} from "@/lib/business-time";
 
 const n=(v:any)=>Number(v||0);
-const startOfDay=(d:Date)=>{const x=new Date(d);x.setHours(0,0,0,0);return x};
-const daysAgo=(days:number)=>{const d=new Date();d.setDate(d.getDate()-days);return startOfDay(d)};
 
 export async function GET(){
   try{
     await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "relatorios");
-    const today=startOfDay(new Date());
-    const since=daysAgo(365);
+    const today=startOfBusinessDay();
+    const since=new Date(today.getTime()-365*24*60*60*1000);
     const storeSettings=await db.storeSettings.findFirst({where:{active:true},select:{shiftStartTime:true,shiftEndTime:true,timeTrackingEnabled:true,timezone:true}});
     const [customers,products,orders,sales,accounts,settlements,cashSessions,stockMovements,quotes,prescriptions,appointments,auditLogs,fiscalDocuments,users,suppliers]=await Promise.all([
       db.customer.findMany({select:{id:true,name:true,cpfCnpj:true,phone:true,active:true,createdAt:true}}),
@@ -35,7 +34,7 @@ export async function GET(){
     // Preserva os registros anteriores no banco, mas não os mistura ao faturamento desta integração.
     const isInConfirmedOctoberPeriod=(sale:any)=>{
       const date=new Date(sale.createdAt);
-      return !(date.getUTCFullYear()===2026 && date.getUTCMonth()===9 && date.getUTCDate()<17);
+      return startOfBusinessDay(date).getTime()>=Date.UTC(2026,9,17,3);
     };
     const activeSales=sales.filter((s:any)=>!s.canceled&&isInConfirmedOctoberPeriod(s));
     const saleTotal=activeSales.reduce((a:number,s:any)=>a+n(s.total),0);
@@ -69,10 +68,10 @@ export async function GET(){
 
     const monthly:any[]=[];
     for(let idx=11;idx>=0;idx--){
-      const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-idx);
-      const y=d.getFullYear(),mo=d.getMonth();
-      const rows=activeSales.filter((s:any)=>s.createdAt.getFullYear()===y&&s.createdAt.getMonth()===mo);
-      monthly.push({month:y+"-"+String(mo+1).padStart(2,"0"),sales:rows.length,total:rows.reduce((a:number,x:any)=>a+n(x.total),0),received:rows.flatMap((x:any)=>x.payments).reduce((a:number,p:any)=>a+n(p.amount),0)});
+      const d=new Date(Date.UTC(today.getUTCFullYear(),today.getUTCMonth()-idx,1,3));
+      const monthKey=businessMonthKey(d);
+      const rows=activeSales.filter((s:any)=>businessMonthKey(s.createdAt)===monthKey);
+      monthly.push({month:monthKey,sales:rows.length,total:rows.reduce((a:number,x:any)=>a+n(x.total),0),received:rows.flatMap((x:any)=>x.payments).reduce((a:number,p:any)=>a+n(p.amount),0)});
     }
 
     const inconsistencies:Array<{severity:string;type:string;message:string;entity?:string;entityId?:string}>=[];
@@ -138,7 +137,7 @@ export async function GET(){
       customers:{new30:customers.filter((c:any)=>c.createdAt>=daysAgo(30)).length,active:customers.filter((c:any)=>c.active).length,withPhone:customers.filter((c:any)=>c.phone).length,withoutDocument:customers.filter((c:any)=>!c.cpfCnpj).length},
       quotes:{open:quotes.filter((q:any)=>q.status==="ABERTO").length,expired:quotes.filter((q:any)=>q.status==="ABERTO"&&q.validUntil&&q.validUntil<today).length,converted:quotes.filter((q:any)=>q.order).length},
       prescriptions:{total:prescriptions.length,valid:prescriptions.filter((p:any)=>!p.validUntil||p.validUntil>=today).length,expired:prescriptions.filter((p:any)=>p.validUntil&&p.validUntil<today).length},
-      appointments:{total:appointments.length,today:appointments.filter((a:any)=>startOfDay(a.scheduledAt).getTime()===today.getTime()).length,pending:appointments.filter((a:any)=>a.status==="AGENDADO").length},
+      appointments:{total:appointments.length,today:appointments.filter((a:any)=>startOfBusinessDay(a.scheduledAt).getTime()===today.getTime()).length,pending:appointments.filter((a:any)=>a.status==="AGENDADO").length},
       fiscal:{total:fiscalDocuments.length,authorized:fiscalDocuments.filter((f:any)=>f.status==="AUTORIZADO").length,rejected:fiscalDocuments.filter((f:any)=>f.status==="REJEITADO").length,pending:fiscalDocuments.filter((f:any)=>f.status==="PENDENTE").length},
       users:{total:users.length,active:users.filter((u:any)=>u.active).length},
       suppliers:{total:suppliers.length,withProducts:suppliers.filter((s:any)=>s.products.length>0).length},
