@@ -70,11 +70,9 @@ const protectedRouteFiles = [
 for (const file of protectedRouteFiles) {
   const source = fs.readFileSync(path.join(root, file), "utf8");
   const handlers = [...source.matchAll(/export\s+async\s+function\s+(?:GET|POST|PUT|PATCH|DELETE)\s*\(/g)].length;
-  const roleGuards = [...source.matchAll(/requireRole\s*\(/g)].length;
-  const permissionGuards = [...source.matchAll(/requirePermission\s*\(/g)].length;
+  const combinedGuards = [...source.matchAll(/requireRoleAndPermission\s*\(/g)].length;
   assert(handlers > 0, file + " has no HTTP handlers");
-  assert(roleGuards >= handlers, file + " has a handler without an explicit role guard");
-  assert(permissionGuards >= handlers, file + " has a handler without an individual permission guard");
+  assert(combinedGuards >= handlers, file + " has a handler without combined role and permission enforcement");
 }
 
 console.log("Security audit: PASS");
