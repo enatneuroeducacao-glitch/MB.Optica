@@ -2,27 +2,10 @@ import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
 import {requireRoleAndPermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
+import {startOfBusinessDay,startOfBusinessMonth,startOfPreviousBusinessMonth} from "@/lib/business-time";
 
 const num=(value:any)=>Number(value||0);
 const money=(value:number)=>Math.round(value*100)/100;
-
-const startOfDay=(date:Date)=>{
-  const d=new Date(date);
-  d.setHours(0,0,0,0);
-  return d;
-};
-
-const startOfMonth=(date:Date)=>{
-  const d=startOfDay(date);
-  d.setDate(1);
-  return d;
-};
-
-const startOfPreviousMonth=(date:Date)=>{
-  const d=startOfMonth(date);
-  d.setMonth(d.getMonth()-1);
-  return d;
-};
 
 const outstanding=(rows:any[])=>rows.reduce(
   (sum,row)=>sum+Math.max(0,num(row.amount)-num(row.paidAmount)),
@@ -30,25 +13,18 @@ const outstanding=(rows:any[])=>rows.reduce(
 );
 
 const stockQuantity=(product:any)=>{
-  return (product.movements||[]).reduce(
-    (sum:number,movement:any)=>sum+(
-      ["ENTRADA","AJUSTE","DEVOLUCAO"].includes(movement.type)
-        ? num(movement.quantity)
-        : -num(movement.quantity)
-    ),
-    0
-  );
+  // Os lotes ativos são a fonte única do saldo atual; movimentos permanecem como trilha histórica.
+  return (product.lots||[]).reduce((sum:number,lot:any)=>sum+num(lot.quantity),0);
 };
 
 export async function GET(){
   try{
     await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "relatorios");
     const now=new Date();
-    const today=startOfDay(now);
-    const tomorrow=new Date(today);
-    tomorrow.setDate(tomorrow.getDate()+1);
-    const monthStart=startOfMonth(now);
-    const previousMonthStart=startOfPreviousMonth(now);
+    const today=startOfBusinessDay(now);
+    const tomorrow=new Date(today.getTime()+24*60*60*1000);
+    const monthStart=startOfBusinessMonth(now);
+    const previousMonthStart=startOfPreviousBusinessMonth(now);
 
     const [
       sales,
@@ -59,7 +35,8 @@ export async function GET(){
       overdueAccounts,
       cashSessions,
       suppliers,
-      supplierAccounts
+      supplierAccounts,
+      unlinkedStockMovements
     ]=await Promise.all([
       db.sale.findMany({
         where:{canceled:false,createdAt:{gte:monthStart,lt:tomorrow}},
@@ -94,7 +71,7 @@ export async function GET(){
           cost:true,
           salePrice:true,
           supplierId:true,
-          movements:{select:{type:true,quantity:true}}
+          lots:{where:{archived:false},select:{quantity:true}}
         }
       }),
       db.account.findMany({
@@ -126,6 +103,10 @@ export async function GET(){
       db.account.findMany({
         where:{type:"PAGAR",status:{in:["PENDENTE","PARCIAL"]},supplierId:{not:null}},
         select:{supplierId:true,amount:true,paidAmount:true,dueDate:true,status:true}
+      }),
+      db.stockMovement.findMany({
+        where:{lotLinks:{none:{}}},
+        select:{type:true,quantity:true}
       })
     ]);
 
@@ -193,6 +174,11 @@ export async function GET(){
       });
     });
 
+    const stockMovementsWithoutLotLinks=unlinkedStockMovements.length;
+    const quantityWithoutLotLinks=unlinkedStockMovements.reduce((sum:number,movement:any)=>{
+      const quantity=num(movement.quantity);
+      return sum+(movement.type==="SAIDA"?-quantity:quantity);
+    },0);
     const stock=products.map(product=>{
       const quantity=stockQuantity(product);
       return {
@@ -729,6 +715,8 @@ export async function GET(){
         produtosAbaixoDoCusto:belowCostProducts
       },
       estoque:{
+        movimentosSemVinculo:stockMovementsWithoutLotLinks,
+        saldoLiquidoMovimentosSemVinculo:money(quantityWithoutLotLinks),
         produtosAtivos:stock.length,
         produtosComControleDeEstoque:controlledStock.length,
         produtosSemControleDeEstoque:stock.length-controlledStock.length,
