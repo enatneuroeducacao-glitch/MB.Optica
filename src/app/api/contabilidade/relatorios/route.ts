@@ -57,8 +57,16 @@ export async function GET(request: Request) {
         return issues.length ? [{ eventId: event.id, eventType: event.eventType, entryId: entry.id, description: entry.description, issues }] : [];
       });
       const linkedEntryIds = new Set(periodEvents.map((event) => event.entryId).filter(Boolean));
-      const orphanEntries = entries.filter((entry) => entry.sourceType !== "MANUAL" && !linkedEntryIds.has(entry.id))
-        .map((entry) => ({ entryId: entry.id, sourceType: entry.sourceType, sourceId: entry.sourceId, description: entry.description }));
+      // Legacy card-fee postings use CARD_FEE:<paymentId> as their own idempotency key
+      // and are intentionally created outside AccountingEvent. Do not misclassify them as orphaned.
+      const legacyCardFeeEntries = entries.filter((entry) =>
+        entry.sourceType === "Payment" && entry.originKey === "CARD_FEE:" + entry.sourceId
+      ).map((entry) => ({ entryId: entry.id, sourceId: entry.sourceId, description: entry.description, amount: Number(entry.totalDebit) }));
+      const orphanEntries = entries.filter((entry) =>
+        entry.sourceType !== "MANUAL"
+        && !(entry.sourceType === "Payment" && entry.originKey === "CARD_FEE:" + entry.sourceId)
+        && !linkedEntryIds.has(entry.id)
+      ).map((entry) => ({ entryId: entry.id, sourceType: entry.sourceType, sourceId: entry.sourceId, description: entry.description }));
       const unbalancedEntries = entries.map((entry) => {
         const lineDebit = Math.round(entry.lines.reduce((sum, line) => sum + Number(line.debit), 0) * 100) / 100;
         const lineCredit = Math.round(entry.lines.reduce((sum, line) => sum + Number(line.credit), 0) * 100) / 100;
@@ -83,10 +91,11 @@ export async function GET(request: Request) {
           unbalancedEntries: unbalancedEntries.length,
           eventEntryMismatches: eventEntryMismatches.length,
           orphanEntries: orphanEntries.length,
+          legacyCardFeeEntries: legacyCardFeeEntries.length,
           balanced: pendingEvents.length === 0 && processedWithoutEntry.length === 0
             && unbalancedEntries.length === 0 && eventEntryMismatches.length === 0 && orphanEntries.length === 0,
         },
-        events: reportRows, unbalancedEntries, eventEntryMismatches, orphanEntries,
+        events: reportRows, unbalancedEntries, eventEntryMismatches, orphanEntries, legacyCardFeeEntries,
         pendingEventIds: pendingEvents.map((event) => event.id),
         processedWithoutEntryIds: processedWithoutEntry.map((event) => event.id),
       });

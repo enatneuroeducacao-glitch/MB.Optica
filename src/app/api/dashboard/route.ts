@@ -2,16 +2,16 @@ import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
 import {requireRoleAndPermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
+import {startOfBusinessDay} from "@/lib/business-time";
 
-const startOfDay=(d:Date)=>{const x=new Date(d);x.setHours(0,0,0,0);return x};
 const num=(v:any)=>Number(v||0);
 const outstanding=(rows:{amount:any;paidAmount:any}[])=>rows.reduce((s,r)=>s+Math.max(0,num(r.amount)-num(r.paidAmount)),0);
 
 export async function GET(){
   try{
     await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO","LABORATORIO"], "dashboard");
-    const today=startOfDay(new Date());
-    const tomorrow=new Date(today); tomorrow.setDate(tomorrow.getDate()+1);
+    const today=startOfBusinessDay();
+    const tomorrow=new Date(today.getTime()+24*60*60*1000);
     const [customers,products,orders,receivableRows,payableRows,sales,appointments,cashSessions,integratedProducts]=await Promise.all([
       db.customer.count({where:{active:true}}),
       db.product.findMany({where:{active:true},select:{id:true,minimumStock:true,stockControlled:true,lots:{where:{archived:false},select:{quantity:true}}}}),

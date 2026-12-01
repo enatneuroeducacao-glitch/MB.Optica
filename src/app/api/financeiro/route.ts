@@ -1,7 +1,11 @@
 import {NextResponse} from "next/server";
+import {Prisma} from "@prisma/client";
 import {db} from "@/lib/db";
 import {requireRoleAndPermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
+import {businessMonthKey} from "@/lib/business-time";
+
+class SettlementIdempotencyConflictError extends Error {}
 
 const money=(v:any)=>Number(v||0);
 const DEFAULT_SALARY_RULES=[
@@ -97,7 +101,7 @@ export async function GET(){
     const monthlyMap=new Map<string,{month:string,revenue:number,sales:number}>();
     const addSale=(dateValue:any,revenue:number)=>{
       const d=new Date(dateValue); if(Number.isNaN(d.getTime())) return;
-      const key=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");
+      const key=businessMonthKey(d);
       const row=monthlyMap.get(key)||{month:key,revenue:0,sales:0}; row.revenue+=revenue; row.sales+=1; monthlyMap.set(key,row);
     };
     const aggregateMonths=new Set<string>();
@@ -117,14 +121,14 @@ export async function GET(){
       const p=r.payload||{}; if(p.cancelada) return;
       const dateValue=Number(p.data);
       const d=new Date(dateValue);
-      const month=Number.isNaN(d.getTime())?"":d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");
+      const month=Number.isNaN(d.getTime())?"":businessMonthKey(d);
       if(aggregateMonths.has(month)) return;
       const revenue=Object.values((p.valoresIDs||{}) as Record<string,unknown>).reduce((a:number,v)=>a+Number(v||0),0);
       if(revenue>0)addSale(dateValue,revenue);
     });
     sales.forEach((s:any)=>{
       const d=new Date(s.createdAt);
-      const month=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");
+      const month=businessMonthKey(d);
       if(!aggregateMonths.has(month))addSale(s.createdAt,money(s.total));
     });
     // During the additive tenant rollout organizationId is nullable on legacy rows.
@@ -138,9 +142,9 @@ export async function GET(){
     for(const payment of salePayments){const list=paymentsBySale.get(payment.saleId)||[];list.push({...payment,method:{name:methodNames.get(payment.methodId)||""}});paymentsBySale.set(payment.saleId,list);}
     const salesWithPayments=sales.map((sale:any)=>({...sale,payments:paymentsBySale.get(sale.id)||[]}));
     const closedMonths:number[]=[];
-    for(let i=1;i<=6;i++){const d=new Date(now.getFullYear(),now.getMonth()-i,1);const key=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");closedMonths.push(monthlyMap.get(key)?.revenue||0)}
+    for(let i=1;i<=6;i++){const d=new Date(Date.UTC(localYear,localMonth-1-i,1));const key=businessMonthKey(d);closedMonths.push(monthlyMap.get(key)?.revenue||0)}
     const average6=closedMonths.reduce((a,b)=>a+b,0)/6;
-    const currentKey=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0");
+    const currentKey=businessMonthKey(now);
     const currentRevenue=monthlyMap.get(currentKey)?.revenue||0;
     const rules=Array.isArray((settings as any).salaryRules)?(settings as any).salaryRules:DEFAULT_SALARY_RULES;
     const recommended=(rules.find((r:any)=>r.maxRevenue===null||average6<=Number(r.maxRevenue))||rules[rules.length-1]||DEFAULT_SALARY_RULES[0]);
@@ -175,6 +179,8 @@ export async function GET(){
 }
 
 export async function POST(req:Request){
+  let requestedIdempotencyKey = "";
+  let requestedSettlementFingerprint = "";
   try{
     await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "financeiro");
     const b=await req.json();
@@ -295,13 +301,34 @@ export async function POST(req:Request){
     }
     if(b.action==="SETTLE_ACCOUNT"){
       const accountId=String(b.accountId||""); const amount=Number(b.amount);
+      const idempotencyKey=String(b.idempotencyKey||"").trim();
+      requestedIdempotencyKey=idempotencyKey;
+      if(!idempotencyKey||idempotencyKey.length>128) throw new Error("Chave de segurança da liquidação ausente. Atualize a tela e tente novamente.");
       if(!accountId||!Number.isFinite(amount)||amount<=0) throw new Error("Conta e valor são obrigatórios");
       const cardMachineId=String(b.cardMachineId||"");const isCard=/cartão|cartao/i.test(String(b.method||""));const cardInstallments=Number(b.cardInstallments);const cardFeeRate=Number(b.cardFeeRate);
       if(isCard&&(!cardMachineId||!Number.isInteger(cardInstallments)||cardInstallments<1||!Number.isFinite(cardFeeRate)||cardFeeRate<0||cardFeeRate>100))throw new Error("Dados do cartão inválidos: maquininha, parcelas e taxa de 0 a 100% são obrigatórios");
       if(isCard){const machine=await db.cardMachine.findUnique({where:{id:cardMachineId}});if(!machine||!machine.active)throw new Error("Maquininha inválida ou inativa")}
       const cardFeeAmount=isCard?Number((amount*cardFeeRate/100).toFixed(2)):null;const cardNetAmount=isCard?Number((amount-cardFeeAmount!).toFixed(2)):null;
+      requestedSettlementFingerprint=JSON.stringify({
+        accountId,amount,method:String(b.method||""),reference:String(b.reference||""),
+        cardMachineId:String(cardMachineId||""),cardInstallments:Number(isCard?cardInstallments:0),
+        cardFeeRate:Number(isCard?cardFeeRate:0)
+      });
 
       const result=await db.$transaction(async tx=>{
+        const previous=await tx.accountSettlement.findUnique({where:{idempotencyKey}});
+        if(previous){
+          const same=previous.accountId===accountId
+            && Math.abs(Number(previous.amount)-amount)<0.001
+            && String(previous.method||"")===String(b.method||"")
+            && String(previous.reference||"")===String(b.reference||"")
+            && String(previous.cardMachineId||"")===String(cardMachineId||"")
+            && Number(previous.cardInstallments||0)===Number(isCard?cardInstallments:0)
+            && Math.abs(Number(previous.cardFeeRate||0)-Number(isCard?cardFeeRate:0))<0.001;
+          if(!same) throw new SettlementIdempotencyConflictError("Esta chave de liquidação já foi usada com dados diferentes. Reenvie a operação com uma nova tentativa.");
+          const account=await tx.account.findUnique({where:{id:accountId}});
+          return {settlement:previous,account,payment:null,movement:null,alreadyProcessed:true};
+        }
         const account=await tx.account.findUnique({where:{id:accountId}});
         if(!account) throw new Error("Conta não encontrada");
         const remaining=Math.max(0,Number(account.amount)-Number(account.paidAmount));
@@ -351,6 +378,7 @@ export async function POST(req:Request){
 
           const settlement=await tx.accountSettlement.create({
             data:{
+              idempotencyKey,
               accountId,
               amount,
               method:method.name,
@@ -405,12 +433,36 @@ export async function POST(req:Request){
             : null;
         if(!method||!method.active) throw new Error("Selecione uma forma de pagamento cadastrada e ativa para quitar a conta.");
         const settlement=await tx.accountSettlement.create({
-          data:{accountId,amount,method:method.name,methodId:method.id,cardMachineId:isCard?cardMachineId:undefined,cardInstallments:isCard?cardInstallments:undefined,cardFeeRate:isCard?cardFeeRate:undefined,cardFeeAmount:isCard?cardFeeAmount:undefined,cardNetAmount:isCard?cardNetAmount:undefined,reference:b.reference||undefined,notes:b.notes||undefined}
+          data:{idempotencyKey,accountId,amount,method:method.name,methodId:method.id,cardMachineId:isCard?cardMachineId:undefined,cardInstallments:isCard?cardInstallments:undefined,cardFeeRate:isCard?cardFeeRate:undefined,cardFeeAmount:isCard?cardFeeAmount:undefined,cardNetAmount:isCard?cardNetAmount:undefined,reference:b.reference||undefined,notes:b.notes||undefined}
         });
+        let cashMovement:any=null;
+        if(method.isCash){
+          const session=await tx.cashSession.findFirst({where:{closedAt:null},orderBy:{openedAt:"desc"}});
+          if(!session) throw new Error("Não há caixa aberto para registrar esta liquidação em dinheiro.");
+          cashMovement=await tx.cashMovement.create({data:{
+            sessionId:session.id,
+            kind:account.type==="RECEBER"?"ENTRADA":"SAIDA",
+            amount,
+            description:(account.type==="RECEBER"?"Recebimento: ":"Pagamento: ")+account.description,
+            referenceId:account.id
+          }});
+        }
         const paidAmount=Number(account.paidAmount)+amount;
         const updated=await tx.account.update({where:{id:accountId},data:{paidAmount,status:paidAmount+0.001>=Number(account.amount)?"PAGO":"PARCIAL"}});
-        if(account.type==="PAGAR") await tx.accountingEvent.create({data:{eventType:"SUPPLIER_PAYMENT_MADE",sourceType:"AccountSettlement",sourceId:settlement.id,idempotencyKey:"SUPPLIER_PAYMENT_SETTLEMENT:"+settlement.id,payload:{amount,entryDate:settlement.paidAt.toISOString(),description:"Pagamento: "+account.description,accountId:account.id,settlementId:settlement.id,supplierId:account.supplierId,classification:account.classification||"OUTRA_OBRIGACAO",paymentMethod:method.name,paymentMethodName:method.name,paymentMethodId:method.id,method:method.name,cardFeeAmount:cardFeeAmount||0,cardNetAmount:cardNetAmount??amount}}});
-        return {settlement,account:updated};
+        if(account.type==="PAGAR"){
+          await tx.accountingEvent.create({data:{
+            eventType:"SUPPLIER_PAYMENT_MADE",sourceType:"AccountSettlement",sourceId:settlement.id,
+            idempotencyKey:"SUPPLIER_PAYMENT_SETTLEMENT:"+settlement.id,
+            payload:{amount,entryDate:settlement.paidAt.toISOString(),description:"Pagamento: "+account.description,accountId:account.id,settlementId:settlement.id,supplierId:account.supplierId,classification:account.classification||"OUTRA_OBRIGACAO",paymentMethod:method.name,paymentMethodName:method.name,paymentMethodId:method.id,method:method.name,cardFeeAmount:cardFeeAmount||0,cardNetAmount:cardNetAmount??amount}
+          }});
+        }else{
+          await tx.accountingEvent.create({data:{
+            eventType:"PAYMENT_RECEIVED",sourceType:"AccountSettlement",sourceId:settlement.id,
+            idempotencyKey:"PAYMENT_RECEIVED:SETTLEMENT:"+settlement.id,
+            payload:{amount,entryDate:settlement.paidAt.toISOString(),description:"Recebimento: "+account.description,paymentMethod:method.name,paymentMethodName:method.name,paymentMethodId:method.id,isCash:method.isCash,cardFeeAmount:cardFeeAmount||0,cardNetAmount:cardNetAmount??amount,reference:b.reference||null,accountId:account.id,settlementId:settlement.id}
+          }});
+        }
+        return {settlement,account:updated,payment:null,movement:cashMovement,alreadyProcessed:false};
       });
       return NextResponse.json(result);
     }
@@ -439,5 +491,24 @@ export async function POST(req:Request){
       return NextResponse.json({session:updated,expected});
     }
     throw new Error("Ação financeira inválida");
-  }catch(error){return apiError(error,"Operação financeira não realizada.");}
+  }catch(error){
+    if(error instanceof SettlementIdempotencyConflictError) return NextResponse.json({error:error.message},{status:409});
+    if(error instanceof Prisma.PrismaClientKnownRequestError && error.code==="P2002" && requestedIdempotencyKey){
+      try{
+        const existing=await db.accountSettlement.findUnique({where:{idempotencyKey:requestedIdempotencyKey}});
+        if(existing){
+          const existingFingerprint=JSON.stringify({
+            accountId:existing.accountId,amount:Number(existing.amount),method:String(existing.method||""),
+            reference:String(existing.reference||""),cardMachineId:String(existing.cardMachineId||""),
+            cardInstallments:Number(existing.cardInstallments||0),cardFeeRate:Number(existing.cardFeeRate||0)
+          });
+          if(existingFingerprint===requestedSettlementFingerprint) return NextResponse.json({settlement:existing,alreadyProcessed:true});
+          return NextResponse.json({error:"Chave de idempotência já utilizada com dados diferentes."},{status:409});
+        }
+      }catch(reconcileError){
+        console.error(JSON.stringify({level:"error",event:"settlement_idempotency_reconciliation_failed",idempotencyKey:requestedIdempotencyKey,errorName:reconcileError instanceof Error?reconcileError.name:typeof reconcileError}));
+      }
+    }
+    return apiError(error,"Operação financeira não realizada.");
+  }
 }

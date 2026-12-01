@@ -6,24 +6,37 @@ import {Prisma} from "@prisma/client";
 import {writeAudit} from "@/lib/audit";
 import {enqueueAccountingEvent} from "@/lib/accounting-events";
 
+class PaymentIdempotencyConflictError extends Error {}
+
 export async function POST(req:Request){
+  let requestedIdempotencyKey="";
   try{
     await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "financeiro");
     const b=await req.json();
+    const idempotencyKey=String(b.idempotencyKey||"").trim();
+    requestedIdempotencyKey=idempotencyKey;
+    if(!idempotencyKey||idempotencyKey.length>128) throw new Error("Chave de segurança da quitação ausente.");
     if(!b.accountId) throw new Error("accountId é obrigatório");
     const amount=Number(b.amount);
     if(!Number.isFinite(amount)||amount<=0) throw new Error("Valor inválido");
 
     const result=await db.$transaction(async(tx)=>{
+      const previous=await tx.accountSettlement.findUnique({where:{idempotencyKey}});
+      if(previous){
+        if(previous.accountId!==String(b.accountId)||Math.abs(Number(previous.amount)-amount)>=0.001) throw new PaymentIdempotencyConflictError("Chave de idempotência já utilizada com dados diferentes.");
+        const account=await tx.account.findUnique({where:{id:previous.accountId}});
+        return {account,settlement:previous,movement:null,alreadyProcessed:true};
+      }
       const account=await tx.account.findUnique({where:{id:b.accountId}});
       if(!account) throw new Error("Conta não encontrada");
       if(account.status==="PAGO"||account.status==="CANCELADO") throw new Error("Conta não pode receber nova quitação");
 
-      let methodRecord=null;
-      if(b.methodId){
-        methodRecord=await tx.paymentMethod.findUnique({where:{id:String(b.methodId)}});
-        if(!methodRecord||!methodRecord.active) throw new Error("Meio de pagamento inválido");
-      }
+      const methodRecord=b.methodId
+        ? await tx.paymentMethod.findUnique({where:{id:String(b.methodId)}})
+        : b.method
+          ? await tx.paymentMethod.findFirst({where:{name:String(b.method),active:true}})
+          : null;
+      if(!methodRecord||!methodRecord.active) throw new Error("Selecione um meio de pagamento cadastrado e ativo.");
       const paid=Number(account.paidAmount||0)+amount;
       const total=Number(account.amount);
       if(paid>total) throw new Error("Pagamento superior ao saldo da conta");
@@ -37,6 +50,7 @@ export async function POST(req:Request){
 
       const settlement=await tx.accountSettlement.create({
         data:{
+          idempotencyKey,
           accountId:account.id,
           amount,
           method:b.method||methodRecord?.name||undefined,
@@ -58,7 +72,7 @@ export async function POST(req:Request){
               sessionId:session.id,
               kind:account.type==="RECEBER"?"ENTRADA":"SAIDA",
               amount,
-              description:"Pagamento: "+account.description,
+              description:(account.type==="RECEBER"?"Recebimento: ":"Pagamento: ")+account.description,
               referenceId:account.id
             }
           })
@@ -76,9 +90,29 @@ export async function POST(req:Request){
             description: "Quitação de fornecedor: " + account.description,
             accountId: account.id,
             supplierId: account.supplierId,
-            paymentMethod: b.method || methodRecord?.name || null,
-            paymentMethodId: methodRecord?.id || null,
+            paymentMethod: methodRecord.name,
+            paymentMethodName: methodRecord.name,
+            paymentMethodId: methodRecord.id,
             reference: b.reference || null,
+          },
+        });
+      } else {
+        await enqueueAccountingEvent(tx, {
+          eventType: "PAYMENT_RECEIVED",
+          sourceType: "AccountSettlement",
+          sourceId: settlement.id,
+          idempotencyKey: "PAYMENT_RECEIVED:SETTLEMENT:" + settlement.id,
+          payload: {
+            amount,
+            entryDate: settlement.paidAt.toISOString(),
+            description: "Recebimento: " + account.description,
+            paymentMethod: methodRecord.name,
+            paymentMethodName: methodRecord.name,
+            paymentMethodId: methodRecord.id,
+            isCash: methodRecord.isCash,
+            reference: b.reference || null,
+            accountId: account.id,
+            settlementId: settlement.id,
           },
         });
       }
@@ -89,6 +123,15 @@ export async function POST(req:Request){
 
     return NextResponse.json(result,{status:201});
   }catch(error){
+    if(error instanceof PaymentIdempotencyConflictError) return NextResponse.json({error:error.message},{status:409});
+    if(error instanceof Prisma.PrismaClientKnownRequestError && error.code==="P2002" && requestedIdempotencyKey){
+      try{
+        const existing=await db.accountSettlement.findUnique({where:{idempotencyKey:requestedIdempotencyKey}});
+        if(existing) return NextResponse.json({settlement:existing,alreadyProcessed:true});
+      }catch(reconcileError){
+        console.error(JSON.stringify({level:"error",event:"account_payment_idempotency_reconciliation_failed",errorName:reconcileError instanceof Error?reconcileError.name:typeof reconcileError}));
+      }
+    }
     return apiError(error,"Não foi possível registrar a quitação.");
   }
 }

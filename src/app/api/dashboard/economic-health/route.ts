@@ -2,6 +2,7 @@ import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
 import {requireRoleAndPermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
+import {startOfBusinessDay} from "@/lib/business-time";
 
 const num=(v:any)=>Number(v||0);
 const money=(v:number)=>Math.round(v*100)/100;
@@ -9,9 +10,8 @@ const money=(v:number)=>Math.round(v*100)/100;
 export async function GET(){
   try{
     await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO","LABORATORIO"], "dashboard");
-    const today=new Date();
-    const start=new Date(today); start.setHours(0,0,0,0);
-    const tomorrow=new Date(start); tomorrow.setDate(tomorrow.getDate()+1);
+    const start=startOfBusinessDay();
+    const tomorrow=new Date(start.getTime()+24*60*60*1000);
 
     const [
       accountsReceivable,
@@ -124,7 +124,7 @@ export async function GET(){
 
     return NextResponse.json({
       ok:true,
-      generatedAt:today.toISOString(),
+      generatedAt:new Date().toISOString(),
       period:"2026",
       operational:{
         cashBalance:money(cashBalance),

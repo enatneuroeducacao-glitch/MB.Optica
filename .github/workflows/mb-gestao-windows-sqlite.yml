@@ -1,27 +1,7 @@
 name: MB Gestão Inteligente — Instalador Windows SQLite (sem Docker)
 
 on:
-  push:
-    branches:
-      - "experiment/sqlite-native-windows"
-      - "audit/mb-gestao-offline-hybrid-20261127"
-      - "main"
-    paths:
-      - "desktop/**"
-      - "prisma/**"
-      - "src/**"
-      - "package.json"
-      - "next.config.ts"
-      - ".github/workflows/mb-gestao-windows-sqlite.yml"
-  pull_request:
-    branches: ["main"]
-    paths:
-      - "desktop/**"
-      - "prisma/**"
-      - "src/**"
-      - "package.json"
-      - "next.config.ts"
-      - ".github/workflows/mb-gestao-windows-sqlite.yml"
+  # Desativado para pushes e PRs do sistema web. Executar somente quando solicitado manualmente.
   workflow_dispatch:
 
 concurrency:
