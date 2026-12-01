@@ -1,12 +1,13 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
 import {writeAudit} from "@/lib/audit";
-import {requireRole} from "@/lib/auth";
+import {requireRole, requirePermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
 
 export async function GET(){
   try{
     await requireRole(["ADMIN","GERENTE","VENDEDOR","LABORATORIO"]);
+    await requirePermission("pedidos");
     const data=await db.opticalOrder.findMany({
       include:{
         customer:true,
