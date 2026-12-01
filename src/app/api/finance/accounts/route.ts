@@ -37,6 +37,7 @@ export async function GET(){
 export async function POST(req:Request){
   try{
     await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
+    await requirePermission("financeiro");
     const b=await req.json();
     if(!b.type||!["RECEBER","PAGAR"].includes(b.type)) throw new Error("Tipo de conta inválido");
     if(!b.description||!String(b.description).trim()) throw new Error("Descrição é obrigatória");
