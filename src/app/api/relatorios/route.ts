@@ -105,6 +105,12 @@ export async function GET(){
     sales.forEach((s:any)=>{
       const itemTotal=s.items.reduce((a:number,i:any)=>a+n(i.total),0);
       if(!s.canceled&&Math.abs(itemTotal+n(s.surcharge)-n(s.discount)-n(s.total))>0.05)push("CRÍTICO","VENDA","Total da venda #"+s.number+" não confere com os itens","Sale",s.id);
+      if(!s.canceled)(s.items||[]).forEach((item:any)=>{
+        if(n(item.total)>0&&n(item.unitCost)<=0){
+          const description=item.product?.description||item.description||"item sem descrição";
+          push("ATENÇÃO","MARGEM","Custo unitário não informado para "+description+" na venda #"+s.number+". A margem bruta desta venda pode estar superestimada.","SaleItem",item.id);
+        }
+      });
       if(!s.canceled&&!s.sellerId)push("CRÍTICO","VENDA","Venda #"+s.number+" sem vendedor","Sale",s.id);
     });
     orders.forEach((o:any)=>{
