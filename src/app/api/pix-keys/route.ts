@@ -1,12 +1,11 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
-import {requireRole, requirePermission} from "@/lib/auth";
+import {requireRoleAndPermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
 
 export async function GET(){
   try{
-    await requireRole(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"]);
-    await requirePermission("vendas");
+    await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"], "vendas");
   const rows=await db.pixKey.findMany({where:{active:true},orderBy:{createdAt:"asc"}});
   return NextResponse.json(rows);
   }catch(error){
@@ -16,8 +15,7 @@ export async function GET(){
 
 export async function POST(req:Request){
   try{
-    await requireRole(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"]);
-    await requirePermission("vendas");
+    await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"], "vendas");
     const b=await req.json();
     const type=String(b.type||"ALEATORIA").trim();
     const key=String(b.key||"").trim();
@@ -37,8 +35,7 @@ export async function POST(req:Request){
 
 export async function DELETE(req:Request){
   try{
-    await requireRole(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"]);
-    await requirePermission("vendas");
+    await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"], "vendas");
     const id=new URL(req.url).searchParams.get("id");
     if(!id) throw new Error("ID obrigatório");
     await db.pixKey.update({where:{id},data:{active:false}});
