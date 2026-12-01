@@ -60,6 +60,10 @@ export function apiError(error: unknown, fallback = "Não foi possível concluir
     timestamp: new Date().toISOString(),
     environment: process.env.NODE_ENV || "unknown",
     errorName: error instanceof Error ? error.name : typeof error,
+    ...(error instanceof TypeError ? {
+      errorMessage: error.message.slice(0, 240),
+      stackFrames: (error.stack || "").split("\n").slice(1, 5).map((frame) => frame.trim().slice(0, 240)),
+    } : {}),
     status,
     ...(prismaCode ? { prismaCode } : {}),
     ...(error instanceof Prisma.PrismaClientKnownRequestError ? { clientVersion: error.clientVersion } : {}),
