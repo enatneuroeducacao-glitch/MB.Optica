@@ -1,14 +1,13 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
-import {requireRole, requirePermission} from "@/lib/auth";
+import {requireRoleAndPermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
 import {Prisma} from "@prisma/client";
 import {writeAudit} from "@/lib/audit";
 
 export async function GET(){
   try{
-    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
-    await requirePermission("financeiro");
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "financeiro");
   const session=await db.cashSession.findFirst({
     where:{closedAt:null},
     orderBy:{openedAt:"desc"},
@@ -36,8 +35,7 @@ export async function GET(){
 
 export async function POST(req:Request){
   try{
-    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
-    await requirePermission("financeiro");
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "financeiro");
     const b=await req.json();
     if(b.openingCash===undefined||b.openingCash===null||String(b.openingCash).trim()==="") throw new Error("Informe o valor inicial contado para abrir o caixa");
     const openingCash=Number(b.openingCash);
