@@ -71,9 +71,9 @@ const additionalAuthenticatedRouteFiles = [
 ];
 for (const file of additionalAuthenticatedRouteFiles) {
   const source = fs.readFileSync(path.join(root, file), "utf8");
-  const handlers = [...source.matchAll(/export\\s+async\\s+function\\s+(?:GET|POST|PUT|PATCH|DELETE)\\s*\\(/g)].length;
+  const handlers = [...source.matchAll(/export\s+async\s+function\s+(?:GET|POST|PUT|PATCH|DELETE)\s*\(/g)].length;
   assert(handlers > 0, file + " has no HTTP handlers");
-  assert(/requireRole\\s*\\(|requireTenantRole\\s*\\(|requireUser\\s*\\(/.test(source), file + " must enforce authentication at the route");
+  assert(/requireRole\s*\(|requireTenantRole\s*\(|requireUser\s*\(/.test(source), file + " must enforce authentication at the route");
 }
 
 const schema=fs.readFileSync(path.join(root,"prisma/schema.prisma"),"utf8");
