@@ -123,6 +123,6 @@ export async function GET(){
       inconsistencies
     });
   }catch(error){
-    return NextResponse.json({error:"Não foi possível gerar os relatórios",detail:String(error)},{status:500});
+    return apiError(error,"Não foi possível gerar os relatórios.");
   }
 }
