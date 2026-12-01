@@ -3,14 +3,13 @@ import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
 import {Prisma} from "@prisma/client";
 import {writeAudit} from "@/lib/audit";
-import {requireRole, requirePermission} from "@/lib/auth";
+import {requireRoleAndPermission} from "@/lib/auth";
 import {enqueueAccountingEvent} from "@/lib/accounting-events";
 import {apiError} from "@/lib/api-error";
 
 export async function POST(req:Request){
   try{
-    const actor=await requireRole(["ADMIN","GERENTE","VENDEDOR"]);
-    await requirePermission("vendas");
+    const actor=await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR"], "vendas");
     const b=await req.json();
     if(!b.customerId) throw new Error("customerId é obrigatório");
     if(!b.sellerId) throw new Error("sellerId é obrigatório");
@@ -387,8 +386,7 @@ export async function POST(req:Request){
 
 export async function GET(){
   try{
-    await requireRole(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"]);
-    await requirePermission("vendas");
+    await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"], "vendas");
     const rows=await db.sale.findMany({
       orderBy:{createdAt:"desc"},
       take:100,
