@@ -258,7 +258,7 @@ export async function GET(){
         if(!row.dueDate)return;
         const outstandingAmount=Math.max(0,num(row.amount)-num(row.paidAmount));
         if(outstandingAmount<=0)return;
-        const days=Math.floor((startOfDay(new Date(row.dueDate)).getTime()-accountNow)/86400000);
+        const days=Math.floor((startOfBusinessDay(new Date(row.dueDate)).getTime()-accountNow)/86400000);
         const side=row.type==="RECEBER"?"receber":"pagar";
         if(days<0)buckets.vencido[side]+=outstandingAmount;
         else if(days<=30)buckets.ate30[side]+=outstandingAmount;
@@ -310,7 +310,7 @@ export async function GET(){
     let weightedOverdueDays=0;
     let overdueExposureForAverage=0;
     delinquencyAccounts.forEach(account=>{
-      const days=Math.max(1,Math.floor((accountNow-startOfDay(new Date(account.dueDate)).getTime())/86400000));
+      const days=Math.max(1,Math.floor((accountNow-startOfBusinessDay(new Date(account.dueDate)).getTime())/86400000));
       if(days<=30){
         delinquencyAging.ate30.quantidade++;
         delinquencyAging.ate30.valor+=account.amount;
