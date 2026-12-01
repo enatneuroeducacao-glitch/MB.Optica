@@ -71,6 +71,11 @@ async function main() {
     assert(response.status === 401, `${method} ${path} must return HTTP 401 without a session; received ${response.status}`);
   }
 
+  const invalidSession = await fetch(base + "/api/sales", {
+    headers: { cookie: "mb_optica_session=invalid-token" },
+  });
+  assert(invalidSession.status === 401, "private API must reject an invalid session token");
+
   const suffix = Date.now().toString();
   const user = await db.user.create({
     data: { name: "CI Financial Test", email: `ci-${suffix}@mb-optica.local`, role: "ADMIN", active: true }
