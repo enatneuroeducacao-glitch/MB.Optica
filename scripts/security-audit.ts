@@ -44,7 +44,7 @@ const apiRoot=path.join(root,"src/app/api");
 const unmapped=walk(apiRoot).map(file=>{
   const rel=path.relative(apiRoot,path.dirname(file)).split(path.sep).filter(Boolean);
   return "/api/"+rel.join("/");
-}).filter(route=>!API_PUBLIC_AUTHENTICATED.has(route)&&!["/api/auth/login","/api/auth/logout","/api/auth/bootstrap","/api/health"].includes(route)&&!platformGuardedRoutes.includes(route)&&!Object.keys(API_PERMISSIONS).some(prefix=>route===prefix||route.startsWith(prefix+"/")));
+}).filter(route=>!API_PUBLIC_AUTHENTICATED.has(route)&&!["/api/auth/login","/api/auth/logout","/api/auth/bootstrap","/api/health","/api/health/ready"].includes(route)&&!platformGuardedRoutes.includes(route)&&!Object.keys(API_PERMISSIONS).some(prefix=>route===prefix||route.startsWith(prefix+"/")));
 assert(unmapped.length===0, "unmapped API routes: "+unmapped.join(", "));
 
 const schema=fs.readFileSync(path.join(root,"prisma/schema.prisma"),"utf8");
@@ -63,6 +63,7 @@ assert(middleware.includes("effectivePermissionFromToken"), "middleware does not
 assert(middleware.includes('response.headers.set("X-Content-Type-Options", "nosniff")'), "middleware security headers are missing");
 
 const protectedRouteFiles = [
+  "src/app/api/card-machines/route.ts",
   "src/app/api/cash/close/route.ts",
   "src/app/api/cash/movement/route.ts",
   "src/app/api/cash/session/route.ts",

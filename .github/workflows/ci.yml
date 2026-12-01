@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ["main", "feature/tenant-scope-phase2-dependent-models", "feature/tenant-api-security-rollout"]
+    branches: ["main", "feature/tenant-scope-phase2-dependent-models", "feature/tenant-api-security-rollout", "fix/render-api-route-permissions-2026-12-01"]
   pull_request:
     branches: ["main", "feature/tenant-scope-phase2-dependent-models"]
   workflow_dispatch:
