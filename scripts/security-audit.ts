@@ -33,7 +33,7 @@ const apiRoot=path.join(root,"src/app/api");
 const unmapped=walk(apiRoot).map(file=>{
   const rel=path.relative(apiRoot,path.dirname(file)).split(path.sep).filter(Boolean);
   return "/api/"+rel.join("/");
-}).filter(route=>!API_PUBLIC_AUTHENTICATED.has(route)&&!["/api/auth/login","/api/auth/logout","/api/auth/bootstrap","/api/health"].includes(route)&&!Object.keys(API_PERMISSIONS).some(prefix=>route===prefix||route.startsWith(prefix+"/")));
+}).filter(route=>!API_PUBLIC_AUTHENTICATED.has(route)&&!["/api/auth/login","/api/auth/logout","/api/auth/bootstrap","/api/health","/api/health/ready"].includes(route)&&!Object.keys(API_PERMISSIONS).some(prefix=>route===prefix||route.startsWith(prefix+"/")));
 assert(unmapped.length===0, "unmapped API routes: "+unmapped.join(", "));
 
 const schema=fs.readFileSync(path.join(root,"prisma/schema.prisma"),"utf8");
@@ -43,11 +43,49 @@ const login=fs.readFileSync(path.join(root,"src/app/api/auth/login/route.ts"),"u
 assert(!login.includes('body.password === "admin"'), "temporary admin/admin login is still present");
 assert(!login.includes('identifier === "admin"'), "temporary admin identifier is still present");
 
-const middleware=fs.readFileSync(path.join(root,"middleware.ts"),"utf8");
+const middlewarePath=path.join(root,"src/middleware.ts");
+assert(fs.existsSync(middlewarePath), "middleware must live under src/ when the app uses src/app");
+assert(!fs.existsSync(path.join(root,"middleware.ts")), "root middleware must not shadow the src middleware");
+const middleware=fs.readFileSync(middlewarePath,"utf8");
 assert(middleware.includes("permissionForApi"), "middleware does not enforce API permissions");
 assert(middleware.includes("effectivePermissionFromToken"), "middleware does not evaluate session permissions");
+assert(middleware.includes('response.headers.set("X-Content-Type-Options", "nosniff")'), "middleware security headers are missing");
+
+const protectedRouteFiles = [
+  "src/app/api/cash/close/route.ts",
+  "src/app/api/cash/movement/route.ts",
+  "src/app/api/cash/session/route.ts",
+  "src/app/api/cash/summary/route.ts",
+  "src/app/api/dashboard/route.ts",
+  "src/app/api/dashboard/economic-health/route.ts",
+  "src/app/api/finance/accounts/route.ts",
+  "src/app/api/finance/accounts/pay/route.ts",
+  "src/app/api/financeiro/route.ts",
+  "src/app/api/gestao/indicadores/route.ts",
+  "src/app/api/orders/route.ts",
+  "src/app/api/orders/[id]/status/route.ts",
+  "src/app/api/payment-methods/route.ts",
+  "src/app/api/payment-methods/[id]/route.ts",
+  "src/app/api/pix-keys/route.ts",
+  "src/app/api/relatorios/route.ts",
+  "src/app/api/sales/route.ts",
+  "src/app/api/stock/route.ts",
+  "src/app/api/stock/adjustment/route.ts",
+  "src/app/api/stock/entry/route.ts",
+  "src/app/api/stock/exit/route.ts",
+  "src/app/api/stock/devolution/route.ts",
+  "src/app/api/stock/inventory/route.ts",
+  "src/app/api/stock/movements/route.ts",
+];
+for (const file of protectedRouteFiles) {
+  const source = fs.readFileSync(path.join(root, file), "utf8");
+  const handlers = [...source.matchAll(/export\s+async\s+function\s+(?:GET|POST|PUT|PATCH|DELETE)\s*\(/g)].length;
+  const combinedGuards = [...source.matchAll(/requireRoleAndPermission\s*\(/g)].length;
+  assert(handlers > 0, file + " has no HTTP handlers");
+  assert(combinedGuards >= handlers, file + " has a handler without combined role and permission enforcement");
+}
 
 console.log("Security audit: PASS");
 console.log("Profiles checked: ADMIN, GERENTE, VENDEDOR, FINANCEIRO, LABORATORIO");
 console.log("API permission map checked: "+Object.keys(API_PERMISSIONS).length+" prefixes");
-console.log("Logo persistence, session permissions and temporary login checks: PASS");
+console.log("Logo persistence, session permissions, temporary login and explicit API role+permission guards: PASS");

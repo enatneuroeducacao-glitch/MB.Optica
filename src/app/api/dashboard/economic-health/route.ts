@@ -1,11 +1,14 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRoleAndPermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 
 const num=(v:any)=>Number(v||0);
 const money=(v:number)=>Math.round(v*100)/100;
 
 export async function GET(){
   try{
+    await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO","LABORATORIO"], "dashboard");
     const today=new Date();
     const start=new Date(today); start.setHours(0,0,0,0);
     const tomorrow=new Date(start); tomorrow.setDate(tomorrow.getDate()+1);
@@ -23,7 +26,7 @@ export async function GET(){
       db.account.findMany({where:{type:"PAGAR",status:{in:["PENDENTE","PARCIAL"]}},select:{amount:true,paidAmount:true}}),
       db.account.count({where:{status:{in:["PENDENTE","PARCIAL"]},dueDate:{lt:start}}}),
       db.cashSession.findMany({where:{closedAt:null},include:{movements:true},orderBy:{openedAt:"desc"},take:10}),
-      db.product.findMany({where:{active:true},select:{minimumStock:true,movements:{select:{type:true,quantity:true}}}}),
+      db.product.findMany({where:{active:true},select:{minimumStock:true,lots:{where:{archived:false},select:{quantity:true}}}}),
       db.sale.findMany({where:{canceled:false,createdAt:{gte:start,lt:tomorrow}},select:{total:true}}),
       db.legacyRecord.findMany({where:{source:"BEEPSTART"},select:{collectionKey:true,payload:true}})
     ]);
@@ -36,7 +39,8 @@ export async function GET(){
       const outMov=c.movements.filter((m:any)=>["SAIDA","SANGRIA"].includes(m.kind)).reduce((s:number,m:any)=>s+num(m.amount),0);
       return total+num(c.openingCash)+inMov-outMov;
     },0);
-    const stock=products.map((p:any)=>p.movements.reduce((s:number,m:any)=>s+([ "ENTRADA","AJUSTE","DEVOLUCAO" ].includes(m.type)?num(m.quantity):-num(m.quantity)),0));
+    // Usa o mesmo saldo por lotes da tela de estoque, sem somar ajustes legados sem lote.
+    const stock=products.map((p:any)=>p.lots.reduce((s:number,l:any)=>s+num(l.quantity),0));
     const lowStock=stock.filter((q:number,i:number)=>q<=num(products[i].minimumStock)).length;
     const zeroStock=stock.filter((q:number)=>q<=0).length;
     const todaySales=salesToday.reduce((s:number,x:any)=>s+num(x.total),0);
@@ -156,7 +160,7 @@ export async function GET(){
       ]
     });
   }catch(error){
-    return NextResponse.json({error:"Não foi possível gerar o relatório de saúde econômica",detail:String(error)},{status:500});
+    return apiError(error,"Não foi possível gerar o relatório de saúde econômica.");
   }
 }
 

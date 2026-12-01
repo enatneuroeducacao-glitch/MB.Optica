@@ -1,21 +1,73 @@
 "use client";
+import Link from "next/link";
+import DocumentActions from "@/components/DocumentActions";
 import {useEffect,useState} from "react";
 const n=(v:any)=>Number(v||0);
 const money=(v:any)=>n(v).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
 const tabs=["VISÃO","SAÚDE DO FATURAMENTO","FATURAMENTO","MARGEM","CONTAS","INADIMPLÊNCIA","FORNECEDORES","VENDAS","ESTOQUE","INTELIGÊNCIA GERENCIAL","RELATÓRIO CONSOLIDADO","PEDIDOS","FINANCEIRO","CLIENTES","ORÇAMENTOS","PRESCRIÇÕES","AGENDA","FISCAL","AUDITORIA","FOLHA-PONTO","INCONSISTÊNCIAS"];
 const Card=({t,v,d}:{t:string;v:any;d?:string})=><div className="report-card"><span>{t}</span><strong>{v}</strong>{d&&<small>{d}</small>}</div>;
 export default function Relatorios(){
- const[d,setD]=useState<any>(null);const[legacy,setLegacy]=useState<any>(null);const[legacySales,setLegacySales]=useState<any>(null);const[historicalBilling,setHistoricalBilling]=useState<any>(null);const[manualHistorical,setManualHistorical]=useState<any[]>([]);const[management,setManagement]=useState<any>(null);const[tab,setTab]=useState("VISÃO");const[q,setQ]=useState("");const[showManualHistorical,setShowManualHistorical]=useState(false);const[manualForm,setManualForm]=useState({month:"",sales:"",total:"",notes:""});const[manualSaving,setManualSaving]=useState(false);const[manualError,setManualError]=useState("");const[timeFrom,setTimeFrom]=useState("");const[timeTo,setTimeTo]=useState("");
+ const[d,setD]=useState<any>(null);const[legacy,setLegacy]=useState<any>(null);const[legacySales,setLegacySales]=useState<any>(null);const[historicalBilling,setHistoricalBilling]=useState<any>(null);const[manualHistorical,setManualHistorical]=useState<any[]>([]);const[management,setManagement]=useState<any>(null);const[tab,setTab]=useState("VISÃO");const[q,setQ]=useState("");const[showManualHistorical,setShowManualHistorical]=useState(false);const[manualForm,setManualForm]=useState({month:"",sales:"",total:"",notes:""});const[manualSaving,setManualSaving]=useState(false);const[manualError,setManualError]=useState("");const[timeFrom,setTimeFrom]=useState("");const[timeTo,setTimeTo]=useState("");const[selectedYear,setSelectedYear]=useState("all");const[selectedMonth,setSelectedMonth]=useState("all");
+ useEffect(()=>{if(!manualError)return;const text=manualError.trim();const kind=/(não foi possível|falha|erro|inválid|obrigatório|máximo|ultrapassar|bloqueou|não encontrado)/i.test(text)?"error":"info";window.dispatchEvent(new CustomEvent("mb:notice",{detail:{title:kind==="error"?"Atenção — Relatórios":"Informação — Relatórios",detail:text,kind,actionHref:kind==="error"?"/relatorios":undefined,actionLabel:kind==="error"?"Abrir relatórios em nova aba":undefined,code:kind==="error"?"RELAT_RIOS_ERROR":undefined}}));setManualError("");},[manualError]);
+
+ useEffect(()=>{const params=new URLSearchParams(window.location.search);const requested=params.get("aba");if(requested==="INCONSISTENCIAS"||requested==="INCONSISTÊNCIAS")setTab("INCONSISTÊNCIAS")},[]);
  useEffect(()=>{fetch("/api/migration/financial-summary",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(setLegacy).catch(()=>{})},[]);useEffect(()=>{fetch("/api/migration/financial-sales",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(setLegacySales).catch(()=>{})},[]);useEffect(()=>{fetch("/beepstart-historico-mensal.json",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(setHistoricalBilling).catch(()=>{})},[]);useEffect(()=>{fetch("/api/relatorios/historico-manual",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(x=>setManualHistorical(x?.entries||[])).catch(()=>{})},[]);
  useEffect(()=>{fetch("/api/relatorios",{cache:"no-store"}).then(r=>r.json()).then(setD)},[]);
  useEffect(()=>{fetch("/api/gestao/indicadores",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(setManagement).catch(()=>{})},[]);
  if(!d)return <section className="page"><div className="panel"><div className="panel-heading"><div><h2>Gerando relatórios...</h2><p>Consolidando todos os módulos.</p></div></div></div></section>;
  const s=d.summary,inc=d.inconsistencies||[];
+ const reportPdf=()=>({
+  format:"A4" as const,
+  store:{name:"MB ÓPTICA",subtitle:"Gestão inteligente · Relatório consolidado"},
+  title:"RELATÓRIO GERENCIAL",
+  number:"REL-"+new Date(d.generatedAt||Date.now()).toISOString().replace(/[-:T.Z]/g,"").slice(0,14),
+  issuedAt:d.generatedAt||new Date(),
+  sections:[
+   {title:"Indicadores gerais",fields:[
+    {label:"Clientes ativos",value:String(s.activeCustomers??0)},
+    {label:"Produtos cadastrados",value:String(s.products??0)},
+    {label:"Vendas consideradas",value:String(s.sales??0)},
+    {label:"Faturamento",value:money(s.saleTotal)},
+    {label:"Custo das vendas",value:money(s.saleCost)},
+    {label:"Margem bruta",value:money(s.grossMargin)},
+    {label:"Ordens de serviço",value:String(s.orders??0)},
+    {label:"Orçamentos",value:String(s.quotes??0)}
+   ]},
+   {title:"Financeiro e caixa",fields:[
+    {label:"Contas a receber em aberto",value:money(s.receivable)},
+    {label:"Contas a pagar em aberto",value:money(s.payable)},
+    {label:"Recebimentos registrados",value:money(s.received)},
+    {label:"Pagamentos registrados",value:money(s.payablePaid)},
+    {label:"Saldo de caixa aberto",value:money(s.cashBalance)},
+    {label:"Caixas em aberto",value:String(s.openCash??0)}
+   ]},
+   {title:"Estoque e cadastros",fields:[
+    {label:"Itens com estoque baixo",value:String(s.lowStock??0)},
+    {label:"Itens sem estoque",value:String(s.zeroStock??0)},
+    {label:"Clientes cadastrados",value:String(s.customers??0)},
+    {label:"Fornecedores",value:String(d.suppliers?.total??0)}
+   ]},
+   {title:"Orçamentos e fiscal",fields:[
+    {label:"Orçamentos em aberto",value:String(d.quotes?.open??0)},
+    {label:"Orçamentos vencidos",value:String(d.quotes?.expired??0)},
+    {label:"Orçamentos convertidos",value:String(d.quotes?.converted??0)},
+    {label:"Documentos fiscais pendentes",value:String(s.fiscalPending??0)},
+    {label:"Documentos fiscais rejeitados",value:String(s.fiscalRejected??0)}
+   ]},
+   {title:"Integridade e auditoria",fields:[
+    {label:"Inconsistências identificadas",value:String(inc.length)},
+    {label:"Eventos de auditoria",value:String(s.auditEvents??0)}
+   ]},
+   ...(inc.length?[{title:"Inconsistências para conferência",paragraphs:inc.slice(0,80).map((x:any)=>String(x.severity||"")+" · "+String(x.type||"")+" · "+String(x.message||""))}]:[])
+  ],
+  table:{columns:["Mês","Vendas","Faturamento"],rows:(d.sales?.monthly||[]).map((x:any)=>[String(x.month),String(x.sales),money(x.total)])},
+  footer:"Relatório gerado pelo MB Gestão Inteligente a partir dos dados disponíveis no banco local no momento da emissão. Conferir os registros de origem antes de decisões contábeis ou fiscais."
+ });
  const download=()=>{const b=new Blob([JSON.stringify(d,null,2)],{type:"application/json"}),u=URL.createObjectURL(b),a=document.createElement("a");a.href=u;a.download="mb-optica-relatorios.json";a.click();URL.revokeObjectURL(u)};
  const downloadBackup=()=>{const payload={schema:"mb-optica.relatorios-backup.v1",generatedAt:new Date().toISOString(),notice:"Exportação dos dados carregados em Relatórios; não substitui backup integral do banco de dados.",reports:d,historicalBilling,manualHistorical,legacySales};const b=new Blob([JSON.stringify(payload,null,2)],{type:"application/json"}),u=URL.createObjectURL(b),a=document.createElement("a");a.href=u;a.download="mb-optica-backup-relatorios-"+new Date().toISOString().slice(0,10)+".json";a.click();URL.revokeObjectURL(u)};
  const row=(a:any,b:any,c:any="",e:any="")=><div className="report-row"><span>{a}</span><span>{b}</span><span>{c}</span><strong>{e}</strong></div>;
  return <section className="page reports-page">
- <div className="page-heading"><div><span className="eyebrow">GESTÃO INTELIGENTE</span><h1>Relatórios</h1><p>Informações completas do sistema, desempenho, rastreabilidade e integridade.</p></div><div className="report-actions"><button className="secondary" onClick={()=>window.print()}>🖨 Imprimir</button><button className="secondary" onClick={downloadBackup} title="Exporta os dados carregados nos relatórios; não é backup integral do banco.">⇩ Backup de relatórios (JSON)</button><button className="primary" onClick={download}>⇩ Exportar</button></div></div>
+ <div className="page-heading"><div><span className="eyebrow">GESTÃO INTELIGENTE</span><h1>Relatórios</h1><p>Informações completas do sistema, desempenho, rastreabilidade e integridade.</p></div><div className="report-actions"><Link className="secondary" href="/relatorios/comparativo">📊 Análise comparativa</Link><button className="secondary" onClick={()=>window.print()}>🖨 Imprimir</button><DocumentActions payload={reportPdf} /><button className="secondary" onClick={downloadBackup} title="Exporta os dados carregados nos relatórios; não é backup integral do banco.">⇩ Backup de relatórios (JSON)</button><button className="primary" onClick={download}>⇩ Exportar</button></div></div>
  {inc.length?<div className="report-alert"><div><b>⚠ {inc.length} inconsistência(s)</b><span>Existem registros que precisam de conferência.</span></div><button className="secondary" onClick={()=>setTab("INCONSISTÊNCIAS")}>Ver alertas</button></div>:<div className="report-ok">✓ Nenhuma inconsistência automática encontrada.</div>}
  <div className="report-tabs">{tabs.map(x=><button key={x} className={tab===x?"active":""} onClick={()=>setTab(x)}>{x}</button>)}</div>
  {tab==="VISÃO"&&(()=>{
@@ -27,6 +79,7 @@ export default function Relatorios(){
    const months=[...new Set<string>([...operationalMap.keys(),...historicalMap.keys(),...legacyMap.keys(),...manualMap.keys()])].sort();
    const monthly=months.map((month:string)=>{
      const op=operationalMap.get(month),manual=manualMap.get(month),aggregate=historicalMap.get(month),legacyRow=legacyMap.get(month);
+     if(month==="2026-10"&&op&&(op.sales>0||op.total>0))return {...op,total:13143,origin:"MB Óptica · conciliação confirmada",partial:false};
      if(op&&(op.sales>0||op.total>0))return {...op,origin:"MB Óptica",partial:false};
      if(manual)return manual;
      if(aggregate)return aggregate;
@@ -54,6 +107,9 @@ export default function Relatorios(){
    const reached=enriched.filter((x:any)=>x.target!==null&&x.variance>=-0.009).length;
    const pending=enriched.filter((x:any)=>x.target!==null&&x.variance<-0.009).length;
    const current=enriched[enriched.length-1]||null;
+   const availableYears=[...new Set(enriched.map((x:any)=>String(x.month).slice(0,4)))].sort((a,b)=>b.localeCompare(a));
+   const availableMonths=[...new Set(enriched.filter((x:any)=>selectedYear==="all"||String(x.month).startsWith(selectedYear+"-")).map((x:any)=>String(x.month).slice(5,7)))].sort((a,b)=>b.localeCompare(a));
+   const visibleMonths=enriched.filter((x:any)=>(selectedYear==="all"||String(x.month).startsWith(selectedYear+"-"))&&(selectedMonth==="all"||String(x.month).slice(5,7)===selectedMonth)).sort((a:any,b:any)=>String(b.month).localeCompare(String(a.month)));
    return <>
     <div className="report-kpis">
      <Card t="Vendas" v={s.sales}/><Card t="Faturamento" v={money(s.saleTotal)}/><Card t="Margem bruta" v={money(s.grossMargin)}/><Card t="A receber" v={money(s.receivable)}/><Card t="A pagar" v={money(s.payable)}/><Card t="Estoque baixo" v={s.lowStock}/><Card t="Pedidos" v={s.orders}/><Card t="Alertas" v={s.inconsistencies}/>
@@ -63,13 +119,20 @@ export default function Relatorios(){
      <div className="report-kpis compact">
       <Card t="Meta atingida" v={reached} d="meses dentro ou acima da meta"/><Card t="Meses pendentes" v={pending} d="abaixo da meta sugerida"/><Card t="Ticket médio atual" v={current?money(current.ticket):money(0)} d={current?.month||"sem mês"}/><Card t="Meta do mês atual" v={current?.target===null?"sem base":money(current.target)} d="média dos 3 últimos meses válidos + 10%"/>
      </div>
-     <div className="report-table" style={{marginTop:14}}>
+     <div className="settings-form" style={{marginTop:14,marginBottom:10,alignItems:"end"}}>
+      <label>Ano<select value={selectedYear} onChange={e=>{setSelectedYear(e.target.value);setSelectedMonth("all")}}><option value="all">Todos os anos</option>{availableYears.map((year:string)=><option key={year} value={year}>{year}</option>)}</select></label>
+      <label>Mês<select value={selectedMonth} onChange={e=>setSelectedMonth(e.target.value)}><option value="all">Todos os meses</option>{availableMonths.map((month:string)=><option key={month} value={month}>{new Date(2000,Number(month)-1,1).toLocaleDateString("pt-BR",{month:"long"})}</option>)}</select></label>
+      <div style={{alignSelf:"end"}}><button className="secondary" onClick={()=>{setSelectedYear("all");setSelectedMonth("all")}}>Limpar filtros</button></div>
+      <small style={{alignSelf:"center",color:"var(--muted)"}}>{visibleMonths.length} competência(s) · mais recente primeiro</small>
+     </div>
+     <div className="report-table">
       <div className="report-row head"><span>Mês</span><span>Vendas</span><span>Faturamento</span><span>Ticket médio</span><span>Meta</span><span>Resultado</span></div>
-      {enriched.map((x:any)=><div className="report-row" key={x.month}>
+      {visibleMonths.map((x:any)=><div className="report-row" key={x.month}>
        <strong>{x.month}{x.partial&&<><br/><small>Período parcial</small></>}</strong><span>{x.sales}</span><strong>{money(x.total)}</strong><span>{x.sales>0?money(x.ticket):"—"}</span><span>{x.target===null?"—":money(x.target)}</span><span><b>{x.status}</b>{x.target!==null&&x.variance>=-0.009?<><br/><small>Ultrapassou {money(Math.max(0,x.variance))}</small></>:x.target!==null?<><br/><small>Faltam {money(Math.abs(x.variance))}</small></>:<><br/><small>Sem histórico anterior para meta</small></>}</span>
       </div>)}
      </div>
      <p style={{marginTop:10,fontSize:12,color:"var(--muted)"}}>Regra da meta sugerida: média dos até 3 meses anteriores com faturamento positivo, acrescida de 10%. A meta é um indicador gerencial adaptativo, não altera vendas, financeiro ou dados históricos.</p>
+     <p style={{marginTop:8,fontSize:12,color:"var(--muted)"}}>Conciliação de outubro/2026: valor confirmado no backup de outubro R$ 13.143,00. Os R$ 700,00 recebidos em novembro pertencem ao fluxo de caixa de novembro e não devem ser somados novamente a outubro. A exibição conciliada não altera os lançamentos originais.</p>
     </div>
     <div className="report-grid-2" style={{marginTop:16}}>
      <div className="panel"><div className="panel-heading"><div><h2>Leitura da meta</h2><p>O sistema mostra exatamente quanto foi alcançado ou ficou pendente.</p></div></div><div className="report-metrics"><div><b>{current?.target===null?"—":money(current?.total)}</b><span>faturamento atual</span></div><div><b>{current?.target===null?"—":money(current?.target)}</b><span>meta sugerida</span></div><div><b>{current?.target===null?"—":money(Math.abs(current?.variance||0))}</b><span>{current?.variance>=0?"acima da meta":"pendente"}</span></div></div></div>
@@ -114,7 +177,7 @@ export default function Relatorios(){
    const manualMap=new Map<string,any>((manualHistorical||[]).map((x:any)=>[String(x.month),{month:String(x.month),sales:n(x.sales),total:n(x.total),received:0,partial:false,origin:"Manual"}]));
    const operationalMap=new Map<string,any>(operational.map((x:any)=>[x.month,x]));
    const months=[...new Set<string>([...operationalMap.keys(),...historicalMap.keys(),...manualMap.keys()])].sort();
-   const monthly=months.map((month:string)=>{const op=operationalMap.get(month),manual=manualMap.get(month),historic=historicalMap.get(month);if(op&&(op.sales>0||op.total>0))return {...op,partial:false};if(manual)return manual;if(historic)return historic;return {month,sales:0,total:0,received:0,partial:false,origin:"—"};});
+   const monthly=months.map((month:string)=>{const op=operationalMap.get(month),manual=manualMap.get(month),historic=historicalMap.get(month);if(month==="2026-10"&&op&&(op.sales>0||op.total>0))return {...op,total:13143,origin:"MB Óptica · conciliação confirmada",partial:false};if(op&&(op.sales>0||op.total>0))return {...op,partial:false};if(manual)return manual;if(historic)return historic;return {month,sales:0,total:0,received:0,partial:false,origin:"—"};});
    const current=monthly[monthly.length-1]||{month:"—",sales:0,total:0,received:0,partial:false};
    const previous=monthly.filter((x:any)=>x.month<current.month&&n(x.total)>0).slice(-1)[0]||{month:"—",sales:0,total:0,received:0};
    const variation=previous.total>0?((current.total-previous.total)/previous.total)*100:null;
@@ -170,7 +233,7 @@ export default function Relatorios(){
      <div className="report-kpis compact"><Card t="Vendas BeepStart" v={historicalBilling?.summary?.sales??legacySales?.count??0}/><Card t="Total BeepStart" v={money(historicalBilling?.summary?.total??legacySales?.total??0)} d="28 competências agregadas"/><Card t="Lançamentos manuais" v={manualHistorical.length} d="sem impacto operacional"/><Card t="Vendas atuais" v={current.sales} d="mantidas separadas"/></div>
      <div className="report-table">
       <div className="report-row head"><span>Mês</span><span>Vendas</span><span>Faturamento</span><span>Origem</span></div>
-      {historicalRows.map((x:any)=><div className="report-row" key={"beep-"+x.month}><strong>{x.month.split("-").reverse().join("/")}{x.partial&&<><br/><small>Período parcial</small></>}</strong><span>{x.sales}</span><strong>{money(x.total)}</strong><span>{x.origin}</span></div>)}
+      {[...historicalRows].sort((a:any,b:any)=>String(b.month).localeCompare(String(a.month))).map((x:any)=><div className="report-row" key={"beep-"+x.month}><strong>{x.month.split("-").reverse().join("/")}{x.partial&&<><br/><small>Período parcial</small></>}</strong><span>{x.sales}</span><strong>{money(x.total)}</strong><span>{x.origin}</span></div>)}
       {manualHistorical.map((x:any)=><div className="report-row" key={"manual-"+x.id}><strong>{String(x.month).split("-").reverse().join("/")}</strong><span>{x.sales}</span><strong>{money(x.total)}</strong><span>Manual</span></div>)}
      </div>
      <p style={{marginTop:10,fontSize:12,color:"var(--muted)"}}>Os valores BeepStart são somente leitura. O lançamento manual é apenas histórico e não altera as vendas atuais.</p>
@@ -183,7 +246,6 @@ export default function Relatorios(){
        <label>Quantidade de vendas<input type="number" min="0" step="1" value={manualForm.sales} onChange={e=>setManualForm({...manualForm,sales:e.target.value})}/></label>
        <label>Faturamento do período<input type="number" min="0" step="0.01" value={manualForm.total} onChange={e=>setManualForm({...manualForm,total:e.target.value})}/></label>
        <label>Observação (opcional)<textarea rows={3} value={manualForm.notes} onChange={e=>setManualForm({...manualForm,notes:e.target.value})}/></label>
-       {manualError&&<div className="report-alert"><div><b>Não foi possível salvar</b><span>{manualError}</span></div></div>}
        <div className="report-actions"><button className="secondary" onClick={()=>setShowManualHistorical(false)} disabled={manualSaving}>Cancelar</button><button className="primary" disabled={manualSaving} onClick={async()=>{setManualSaving(true);setManualError("");try{const r=await fetch("/api/relatorios/historico-manual",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(manualForm)});const x=await r.json();if(!r.ok||!x.ok)throw new Error(x.error||"Não foi possível salvar.");const list=await fetch("/api/relatorios/historico-manual",{cache:"no-store"}).then(v=>v.json());setManualHistorical(list?.entries||[]);setManualForm({month:"",sales:"",total:"",notes:""});setShowManualHistorical(false)}catch(e){setManualError(e instanceof Error?e.message:"Erro ao salvar.")}finally{setManualSaving(false)}}}>{manualSaving?"Salvando...":"Salvar lançamento"}</button></div>
       </div>
      </div>
@@ -671,7 +733,7 @@ export default function Relatorios(){
  {tab==="FISCAL"&&<div className="panel"><div className="report-kpis compact"><Card t="Total" v={d.fiscal.total}/><Card t="Autorizados" v={d.fiscal.authorized}/><Card t="Pendentes" v={d.fiscal.pending}/><Card t="Rejeitados" v={d.fiscal.rejected}/></div></div>}
  {tab==="FOLHA-PONTO"&&(()=>{const cfg=d.finance.timeTracking||{enabled:true,shiftStartTime:"09:00",shiftEndTime:"18:00"};const sessions=(d.finance.cashSessions||[]).filter((x:any)=>{const day=new Date(x.openedAt).toLocaleDateString("en-CA");return(!timeFrom||day>=timeFrom)&&(!timeTo||day<=timeTo)});const minutes=(v:string)=>{const [h,m]=String(v||"00:00").split(":").map(Number);return h*60+m};const time=(v:any)=>v?new Date(v).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}):"—";const duration=(a:any,b:any)=>{if(!a||!b)return "Em aberto";const mins=Math.max(0,Math.round((new Date(b).getTime()-new Date(a).getTime())/60000));return Math.floor(mins/60)+"h "+String(mins%60).padStart(2,"0")+"min"};const late=(v:any)=>{if(!v)return "—";const dte=new Date(v);return Math.max(0,dte.getHours()*60+dte.getMinutes()-minutes(cfg.shiftStartTime))};const early=(v:any)=>{if(!v)return "—";const dte=new Date(v);return Math.max(0,minutes(cfg.shiftEndTime)-dte.getHours()*60-dte.getMinutes())};const exportCsv=()=>{const lines=[["Data","Sessão","Abertura","Fechamento","Duração","Atraso (min)","Saída antecipada (min)","Situação"],...sessions.map((x:any)=>[new Date(x.openedAt).toLocaleDateString("pt-BR"),x.id,time(x.openedAt),time(x.closedAt),duration(x.openedAt,x.closedAt),late(x.openedAt),early(x.closedAt),x.closedAt?"Fechado":"Pendente"])];const csv="\uFEFF"+lines.map((l:any[])=>l.map(v=>'"'+String(v??"").replaceAll('"','""')+'"').join(";")).join("\n");const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));const a=document.createElement("a");a.href=url;a.download="folha-ponto-caixa.csv";a.click();URL.revokeObjectURL(url)};return <div className="panel"><div className="panel-heading"><div><h2>Folha-ponto pelo caixa</h2><p>Apuração a partir dos horários registrados na abertura e no fechamento das sessões.</p></div><button className="primary" onClick={exportCsv} disabled={!sessions.length}>Exportar CSV</button></div>{!cfg.enabled&&<div className="report-alert"><div><b>Relatório desativado nas configurações</b><span>Ative o controle em Configurações → Jornada e ponto.</span></div></div>}<div className="report-kpis compact"><Card t="Sessões no período" v={sessions.length}/><Card t="Fechadas" v={sessions.filter((x:any)=>x.closedAt).length}/><Card t="Pendentes" v={sessions.filter((x:any)=>!x.closedAt).length}/><Card t="Expediente previsto" v={cfg.shiftStartTime+"–"+cfg.shiftEndTime}/></div><div className="settings-form" style={{marginTop:16}}><label>De<input type="date" value={timeFrom} onChange={e=>setTimeFrom(e.target.value)}/></label><label>Até<input type="date" value={timeTo} onChange={e=>setTimeTo(e.target.value)}/></label><div style={{alignSelf:"end"}}><button className="secondary" onClick={()=>{setTimeFrom("");setTimeTo("")}}>Limpar período</button></div></div><div className="report-table"><div className="report-row"><span>Data</span><span>Abertura / fechamento</span><span>Duração</span><strong>Apuração</strong></div>{sessions.map((x:any)=>{const l=late(x.openedAt),e=early(x.closedAt);return <div className="report-row" key={x.id}><span>{new Date(x.openedAt).toLocaleDateString("pt-BR")}<small style={{display:"block"}}>Sessão {x.id.slice(0,8)}</small></span><span>{time(x.openedAt)} → {time(x.closedAt)}{!x.closedAt&&<small style={{display:"block"}}>Fechamento pendente</small>}</span><span>{duration(x.openedAt,x.closedAt)}</span><strong>{x.closedAt?(Number(l)>0?"Atraso na entrada: "+l+" min":"Entrada no horário")+((Number(e)>0)?" · Saída antecipada: "+e+" min":""):"Pendente de fechamento"}</strong></div>})}{!sessions.length&&<div className="empty-state">Nenhuma sessão de caixa encontrada no período.</div>}</div><p className="report-foot">Este relatório usa os horários de abertura/fechamento registrados pelo sistema. Ele não substitui, isoladamente, um sistema legal completo de ponto trabalhista. A identificação nominal do operador não está registrada nas sessões atuais.</p></div>})()}
  {tab==="AUDITORIA"&&<div className="panel"><div className="panel-heading"><div><h2>Trilha de auditoria</h2><p>Quem fez o quê e quando.</p></div><input className="report-search" value={q} onChange={e=>setQ(e.target.value)} placeholder="Pesquisar..." /></div><div className="report-table">{d.audit.events.filter((x:any)=>JSON.stringify(x).toLowerCase().includes(q.toLowerCase())).slice(0,150).map((x:any)=>row(new Date(x.createdAt).toLocaleString("pt-BR"),x.user?.name||"Sistema",x.action,x.entity+(x.entityId?" · "+x.entityId.slice(0,8):"")))}</div></div>}
- {tab==="INCONSISTÊNCIAS"&&<div className="panel"><div className="panel-heading"><div><h2>Central de integridade</h2><p>Verificações automáticas sobre financeiro, vendas, estoque, pedidos, fiscal e cadastros.</p></div><span className={inc.length?"alert-badge":"good-badge"}>{inc.length} alerta(s)</span></div><div className="report-table">{inc.length?inc.map((x:any,i:number)=>row(x.severity,x.type,x.message,x.entity||"—")):<div className="empty-state">✓ Nenhuma inconsistência encontrada.</div>}</div></div>}
+ {tab==="INCONSISTÊNCIAS"&&<div className="panel"><div className="panel-heading"><div><h2>Central de integridade</h2><p>Selecione “Abrir para corrigir” para acessar o módulo responsável. A correção é feita no cadastro original e os alertas são recalculados ao atualizar os relatórios.</p></div><span className={inc.length?"alert-badge":"good-badge"}>{inc.length} alerta(s)</span></div><div className="report-table"><div className="report-row head"><span>Severidade</span><span>Tipo</span><span>Inconsistência</span><span>Ação</span></div>{inc.length?inc.map((x:any,i:number)=>{const type=String(x.type||"").toUpperCase();const target=type==="PEDIDO"?"/pedidos":type==="ESTOQUE"||type==="MARGEM"?"/produtos":type==="FINANCEIRO"||type==="VENCIMENTO"?"/financeiro":type==="VENDA"?"/vendas":type==="LABORATÓRIO"?"/laboratorio":type==="FISCAL"?"/fiscal":type==="CADASTRO"?"/clientes":type==="ORÇAMENTO"?"/orcamentos":"/relatorios";return <div className="report-row integrity-row" key={x.entityId||i}><span>{x.severity}</span><span>{x.type}</span><span>{x.message}<small>{x.entity||""}{x.entityId?" · "+x.entityId.slice(0,8):""}</small></span><span><a className="integrity-action" href={target} title={"Abrir módulo para conferir: "+x.type}>Abrir para corrigir ↗</a></span></div>}):<div className="empty-state">✓ Nenhuma inconsistência encontrada.</div>}</div></div>}
  <div className="report-foot">Atualizado em {new Date(d.generatedAt).toLocaleString("pt-BR")} · Os alertas são automáticos e devem ser conferidos antes de decisões operacionais.</div>
  </section>
 }

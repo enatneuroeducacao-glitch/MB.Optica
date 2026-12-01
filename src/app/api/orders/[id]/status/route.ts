@@ -1,12 +1,33 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRoleAndPermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 import {OrderStatus} from "@prisma/client";
 import {writeAudit} from "@/lib/audit";
 
 export async function PATCH(req:Request,{params}:{params:Promise<{id:string}>}){
   try{
+    await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","LABORATORIO"], "pedidos");
     const {id}=await params;
     const b=await req.json();
+
+    if(Object.prototype.hasOwnProperty.call(b,"dueDate")){
+      const current=await db.opticalOrder.findUnique({where:{id}});
+      if(!current) return NextResponse.json({error:"Pedido não encontrado"},{status:404});
+      const raw=String(b.dueDate||"").trim();
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(raw)) throw new Error("Informe uma data de entrega válida.");
+      const nextDate=new Date(`${raw}T12:00:00.000Z`);
+      if(Number.isNaN(nextDate.getTime())||nextDate.toISOString().slice(0,10)!==raw) throw new Error("Data de entrega inválida.");
+      const previous=current.dueDate?current.dueDate.toISOString().slice(0,10):null;
+      const updated=await db.$transaction(async tx=>{
+        await tx.opticalOrder.update({where:{id},data:{dueDate:nextDate}});
+        await tx.orderEvent.create({data:{orderId:id,status:current.status,message:`Previsão de entrega alterada de ${previous||"não definida"} para ${raw}.`}});
+        const withEvents=await tx.opticalOrder.findUnique({where:{id},include:{customer:true,prescription:true,items:true,events:{orderBy:{createdAt:"asc"}}}});
+        await writeAudit(tx,{action:"UPDATE_DELIVERY_DATE",entity:"OpticalOrder",entityId:id,metadata:{previousDueDate:previous,newDueDate:raw,status:current.status}});
+        return withEvents;
+      });
+      return NextResponse.json(updated);
+    }
 
     if(!Object.values(OrderStatus).includes(b.status)){
       throw new Error("Status inválido");
@@ -33,6 +54,7 @@ export async function PATCH(req:Request,{params}:{params:Promise<{id:string}>}){
       return NextResponse.json(current);
     }
     if(b.status==="AGUARDANDO_LABORATORIO"&&!String(current.laboratory||"").trim()){ throw new Error("Informe o laboratório antes de enviar o pedido para produção."); }
+    if(b.status==="PRONTO"&&!current.dueDate){ throw new Error("Informe a data prevista de entrega antes de marcar o pedido como pronto."); }
     if(!transitions[current.status]?.includes(b.status)){
       throw new Error(`Transição não permitida: ${current.status} → ${b.status}`);
     }
@@ -71,9 +93,9 @@ export async function PATCH(req:Request,{params}:{params:Promise<{id:string}>}){
 
     return NextResponse.json(order);
   }catch(error){
-    return NextResponse.json({
-      error:"Não foi possível atualizar o pedido",
-      detail:String(error)
-    },{status:400});
+    if(error instanceof Error && (error.message==="UNAUTHORIZED" || error.message==="FORBIDDEN")){
+      return apiError(error,"Não foi possível atualizar o pedido.");
+    }
+    return NextResponse.json({error:"Não foi possível atualizar o pedido."},{status:400});
   }
 }

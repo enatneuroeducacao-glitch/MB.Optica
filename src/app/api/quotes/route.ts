@@ -43,12 +43,18 @@ export async function GET(req:Request){
   const rows=await db.quote.findMany({
    where:{
     ...(status&&status!=="TODOS"?{status}:{}),
-    ...(q?{customer:{OR:[{name:{contains:q,mode:"insensitive"}},{cpfCnpj:{contains:q,mode:"insensitive"}},{phone:{contains:q,mode:"insensitive"}}]}}:{})
+    
    },
-   orderBy:{createdAt:"desc"},take:300,
+   orderBy:{createdAt:"desc"},take:q?10000:300,
    include:{customer:true,seller:true,prescription:true,items:{include:{product:true}},order:{select:{id:true,number:true,status:true}}}
   });
-  return NextResponse.json(rows);
+  const normalizedQuery=q.toLocaleLowerCase("pt-BR");
+  const filtered=q?rows.filter(row=>{
+   const customer=row.customer;
+   return [customer?.name,customer?.cpfCnpj,customer?.phone]
+    .some(value=>String(value||"").toLocaleLowerCase("pt-BR").includes(normalizedQuery));
+  }).slice(0,300):rows;
+  return NextResponse.json(filtered);
  }catch(error){return apiError(error,"Não foi possível carregar os orçamentos.");}
 }
 
@@ -76,8 +82,9 @@ export async function POST(req:Request){
   const total=Math.max(0,subtotal-b.discount+b.surcharge);
   if(b.entryAmount>total)throw new Error("A entrada não pode ser maior que o total.");
   const data=await db.$transaction(async tx=>{
+   const lastQuote=await tx.quote.aggregate({_max:{number:true}});
    const quote=await tx.quote.create({
-    data:{
+    data:{number:(lastQuote._max.number??0)+1,
      customerId:b.customerId,prescriptionId:b.prescriptionId||undefined,sellerId:actor.id,
      validUntil:dateOrNull(b.validUntil),deliveryDate:dateOrNull(b.deliveryDate),
      discount:b.discount,surcharge:b.surcharge,entryAmount:b.entryAmount,total,

@@ -65,6 +65,7 @@ enum FiscalIntegrationMode {
   MANUAL
 }
 model FiscalConfig {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
 id String @id @default(cuid())
   legalName String?
   tradeName String?
@@ -116,6 +117,17 @@ id String @id @default(cuid())
   @@index([status])
   @@index([accessKey])
 }
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum PlatformRole {
+  OWNER
+  SUPER_ADMIN
+  SUPPORT
+}
+
 enum SubscriptionPlan {
   BASICO
   PROFISSIONAL
@@ -138,8 +150,50 @@ enum BillingCycle {
   ANUAL
 }
 
+model Organization {
+  id String @id @default(cuid())
+  name String
+  slug String @unique
+  status OrganizationStatus @default(ACTIVE)
+  timezone String @default("America/Sao_Paulo")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  memberships OrganizationMembership[]
+  subscription Subscription?
+  @@index([status, createdAt])
+}
+
+model OrganizationMembership {
+  id String @id @default(cuid())
+  organizationId String
+  userId String
+  role UserRole @default(VENDEDOR)
+  active Boolean @default(true)
+  permissions Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([organizationId, userId])
+  @@index([userId, active])
+  @@index([organizationId, role, active])
+}
+
+model PlatformAccess {
+  id String @id @default(cuid())
+  userId String @unique
+  role PlatformRole @default(OWNER)
+  active Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([role, active])
+}
+
 model Subscription {
   id String @id @default(cuid())
+  organizationId String? @unique
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   plan SubscriptionPlan @default(PROFISSIONAL)
   status SubscriptionStatus @default(AVALIACAO)
   billingCycle BillingCycle @default(MENSAL)
@@ -150,7 +204,7 @@ model Subscription {
   maxProducts Int?
   maxSales Int?
   maxOrders Int?
-  trialDays Int @default(15)
+  trialDays Int @default(60)
   graceDays Int @default(5)
   licenseType String @default("SUBSCRIPTION")
   modules Json?
@@ -186,6 +240,8 @@ sales Sale[]
 orders OpticalOrder[]
 quotes Quote[]
 auditLogs AuditLog[]
+  memberships OrganizationMembership[]
+  platformAccess PlatformAccess?
   mailStates MailMessageState[]
   mailContactPreferences MailContactPreference[]
 }
@@ -230,6 +286,7 @@ model PasswordResetToken {
 }
 
 model Customer {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
 id String @id @default(cuid())
 name String
 cpfCnpj String? @unique
@@ -250,6 +307,8 @@ accounts Account[]
 legacyRecords LegacyRecord[]
 appointments Appointment[]
 thirdPartyFrameIntakes ThirdPartyFrameIntake[]
+  frameAdaptationOrders FrameAdaptationOrder[]
+birthdayReminders BirthdayReminder[]
 }
 model Address {
 id String @id @default(cuid())
@@ -292,14 +351,17 @@ originalText String?
 customer Customer @relation(fields:[customerId],references:[id],onDelete:Cascade)
 orders OpticalOrder[]
 quotes Quote[]
+  frameAdaptationOrders FrameAdaptationOrder[]
 }
 model Category {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
 id String @id @default(cuid())
 name String @unique
 active Boolean @default(true)
 products Product[]
 }
 model Supplier {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
 id String @id @default(cuid())
 name String
 document String?
@@ -310,7 +372,24 @@ active Boolean @default(true)
 products Product[]
 accounts Account[]
 }
+
+model SiteSyncOutbox {
+  id String @id @default(cuid())
+  productId String
+  eventType String @default("PRODUCT_STOCK")
+  status String @default("PENDING")
+  attempts Int @default(0)
+  nextAttemptAt DateTime @default(now())
+  lockedAt DateTime?
+  lastError String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([status, nextAttemptAt])
+  @@index([productId, status])
+}
+
 model Product {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
 id String @id @default(cuid())
 ncm String?
 cest String?
@@ -393,6 +472,7 @@ lot StockLot @relation(fields:[lotId],references:[id])
 @@index([lotId])
 }
 model Quote {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
 id String @id @default(cuid())
 number Int @unique @default(autoincrement())
 customerId String
@@ -431,6 +511,7 @@ quote Quote @relation(fields:[quoteId],references:[id],onDelete:Cascade)
 product Product? @relation(fields:[productId],references:[id])
 }
 model OpticalOrder {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
 id String @id @default(cuid())
 number Int @unique @default(autoincrement())
 customerId String
@@ -477,6 +558,7 @@ createdAt DateTime @default(now())
 order OpticalOrder @relation(fields:[orderId],references:[id])
 }
 model Sale {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
 id String @id @default(cuid())
 number Int @unique @default(autoincrement())
 customerId String?
@@ -502,6 +584,7 @@ items SaleItem[]
 payments Payment[]
 accounts Account[]
 fiscalDocument FiscalDocument?
+  frameAdaptationOrder FrameAdaptationOrder?
 }
 model SaleItem {
 id String @id @default(cuid())
@@ -517,6 +600,7 @@ sale Sale @relation(fields:[saleId],references:[id],onDelete:Cascade)
 product Product? @relation(fields:[productId],references:[id])
 }
 model PaymentMethod {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
 id String @id @default(cuid())
 name String @unique
 active Boolean @default(true)
@@ -527,6 +611,7 @@ accountingMappings AccountingMapping[]
 }
 
 model CardMachine {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
   id String @id @default(cuid())
   name String @unique
   active Boolean @default(true)
@@ -537,6 +622,7 @@ model CardMachine {
 }
 
 model PixKey {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
   id String @id @default(cuid())
   type String
   key String @unique
@@ -568,6 +654,7 @@ cardMachine CardMachine? @relation(fields:[cardMachineId],references:[id])
 accountSettlement AccountSettlement? @relation(fields:[accountSettlementId],references:[id])
 }
 model Account {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
 id String @id @default(cuid())
 type AccountType
 classification String @default("OUTRA_OBRIGACAO")
@@ -609,6 +696,7 @@ payment Payment?
 @@index([accountId,paidAt])
 }
 model CashSession {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
 id String @id @default(cuid())
 openedAt DateTime @default(now())
 closedAt DateTime?
@@ -628,6 +716,7 @@ createdAt DateTime @default(now())
 session CashSession @relation(fields:[sessionId],references:[id],onDelete:Cascade)
 }
 model AuditLog {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
 id String @id @default(cuid())
 userId String?
 action String
@@ -638,6 +727,7 @@ createdAt DateTime @default(now())
 user User? @relation(fields:[userId],references:[id])
 }
 model MigrationRun {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
   id String @id @default(cuid())
   source String
   sourceFingerprint String @unique
@@ -653,6 +743,7 @@ model MigrationRun {
   legacyRecords LegacyRecord[]
 }
 model LegacyRecord {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
   id String @id @default(cuid())
   source String @default("BEEPSTART")
   collectionKey String?
@@ -686,6 +777,7 @@ enum PayrollStatus {
 }
 
 model PayrollSettings {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
   id String @id @default(cuid())
   ownerName String @default("Moni Becker")
   ownerRole String @default("Proprietária / Administradora")
@@ -723,6 +815,7 @@ model PayrollRecord {
 }
 
 model StoreSettings {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
   id String @id @default(cuid())
   legalName String?
   tradeName String @default("MB Óptica")
@@ -743,11 +836,13 @@ model StoreSettings {
   shiftStartTime String @default("09:00")
   shiftEndTime String @default("18:00")
   timeTrackingEnabled Boolean @default(true)
+  monthlySalesGoal Decimal @default(0) @db.Decimal(12,2)
   active Boolean @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
 model Appointment {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
   id String @id @default(cuid())
   customerId String
   type String
@@ -762,7 +857,22 @@ model Appointment {
   @@index([scheduledAt])
   @@index([customerId,scheduledAt])
 }
+model BirthdayReminder {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
+  id String @id @default(cuid())
+  name String
+  birthDate DateTime
+  customerId String?
+  notes String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  customer Customer? @relation(fields:[customerId],references:[id],onDelete:SetNull)
+  @@index([birthDate])
+  @@index([customerId])
+}
+
 model ServiceOrderSequence {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
   id String @id
   nextNumber Int @default(1)
   updatedAt DateTime @updatedAt
@@ -770,6 +880,7 @@ model ServiceOrderSequence {
 
 // Accounting foundation — double-entry bookkeeping. Operational modules remain the source of business events.
 model AccountingSettings {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
   id String @id @default(cuid())
   taxRegime String @default("SIMPLES_NACIONAL")
   accountingStartDate DateTime?
@@ -780,6 +891,7 @@ model AccountingSettings {
 }
 
 model ChartOfAccount {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
   id String @id @default(cuid())
   code String @unique
   name String
@@ -801,6 +913,7 @@ model ChartOfAccount {
 }
 
 model AccountingPeriod {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
   id String @id @default(cuid())
   year Int
   month Int
@@ -818,6 +931,7 @@ model AccountingPeriod {
 }
 
 model AccountingEntry {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
   id String @id @default(cuid())
   entryDate DateTime
   competenceDate DateTime
@@ -864,6 +978,7 @@ model AccountingEntryLine {
 }
 
 model AccountingMapping {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
   id String @id @default(cuid())
   eventType String
   paymentMethodId String?
@@ -899,6 +1014,7 @@ model AccountingEvent {
 }
 
 model ThirdPartyFrameIntake {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
   id String @id @default(cuid())
   customerName String
   customerId String?
@@ -918,6 +1034,41 @@ model ThirdPartyFrameIntake {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  @@index([status, createdAt])
+  @@index([customerId])
+}
+
+
+model FrameAdaptationOrder {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
+  id String @id @default(cuid())
+  number Int @unique @default(autoincrement())
+  saleId String @unique
+  customerId String
+  prescriptionId String?
+  laboratory String?
+  oldFrameDescription String?
+  newFrameDescription String
+  lensSource String @default("CLIENTE")
+  prescriptionStatus String @default("SEM_RECEITA")
+  lensType String?
+  lensDegreeInfo String?
+  serviceType String @default("MONTAGEM_ADAPTACAO")
+  frameCondition String?
+  preexistingDamage String?
+  inspectionNotes String?
+  photoReferences String?
+  customerAcknowledged Boolean @default(false)
+  status String @default("AGUARDANDO_ENVIO")
+  dueDate DateTime?
+  sentAt DateTime?
+  receivedAt DateTime?
+  createdByUserId String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  sale Sale @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  prescription Prescription? @relation(fields: [prescriptionId], references: [id], onDelete: SetNull)
   @@index([status, createdAt])
   @@index([customerId])
 }

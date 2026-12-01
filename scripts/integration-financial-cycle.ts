@@ -22,6 +22,65 @@ async function main() {
   assert(secret && secret.length >= 32, "AUTH_SECRET ausente");
 
   await api("/api/health");
+  const healthResponse = await fetch(base + "/api/health");
+  assert(healthResponse.status === 200, "public health endpoint must remain accessible");
+  assert(healthResponse.headers.get("x-content-type-options") === "nosniff", "security header X-Content-Type-Options is missing");
+  assert(healthResponse.headers.get("x-frame-options") === "DENY", "security header X-Frame-Options is missing");
+  assert(healthResponse.headers.get("referrer-policy") === "strict-origin-when-cross-origin", "security header Referrer-Policy is missing");
+  assert(healthResponse.headers.get("permissions-policy") === "camera=(), microphone=(), geolocation=()", "security header Permissions-Policy is missing");
+
+  const privateApiChecks: Array<[string, string]> = [
+    ["GET", "/api/sales"],
+    ["POST", "/api/sales"],
+    ["GET", "/api/orders"],
+    ["POST", "/api/orders"],
+    ["GET", "/api/finance/accounts"],
+    ["POST", "/api/finance/accounts"],
+    ["POST", "/api/finance/accounts/pay"],
+    ["GET", "/api/financeiro"],
+    ["POST", "/api/financeiro"],
+    ["GET", "/api/stock"],
+    ["GET", "/api/stock/movements"],
+    ["POST", "/api/stock/adjustment"],
+    ["POST", "/api/stock/entry"],
+    ["POST", "/api/stock/exit"],
+    ["POST", "/api/stock/devolution"],
+    ["POST", "/api/stock/inventory"],
+    ["GET", "/api/dashboard"],
+    ["GET", "/api/dashboard/economic-health"],
+    ["GET", "/api/gestao/indicadores"],
+    ["GET", "/api/relatorios"],
+    ["GET", "/api/cash/session"],
+    ["POST", "/api/cash/session"],
+    ["GET", "/api/cash/summary"],
+    ["POST", "/api/cash/close"],
+    ["POST", "/api/cash/movement"],
+    ["GET", "/api/payment-methods"],
+    ["POST", "/api/payment-methods"],
+    ["PATCH", "/api/payment-methods/unauthenticated-test"],
+    ["GET", "/api/pix-keys"],
+    ["POST", "/api/pix-keys"],
+    ["DELETE", "/api/pix-keys?id=unauthenticated-test"],
+    ["PATCH", "/api/orders/unauthenticated-test/status"],
+    ["POST", "/api/stock/adjustment"],
+    ["POST", "/api/stock/entry"],
+    ["POST", "/api/stock/exit"],
+    ["POST", "/api/stock/devolution"],
+    ["POST", "/api/stock/inventory"],
+  ];
+  for (const [method, path] of privateApiChecks) {
+    const response = await fetch(base + path, {
+      method,
+      headers: method === "GET" ? undefined : { "content-type": "application/json" },
+      body: method === "GET" ? undefined : "{}",
+    });
+    assert(response.status === 401, `${method} ${path} must return HTTP 401 without a session; received ${response.status}`);
+  }
+
+  const invalidSession = await fetch(base + "/api/sales", {
+    headers: { cookie: "mb_optica_session=invalid-token" },
+  });
+  assert(invalidSession.status === 401, "private API must reject an invalid session token");
 
   const suffix = Date.now().toString();
   const user = await db.user.create({
@@ -51,6 +110,40 @@ async function main() {
   const opened = await api("/api/cash/session", {
     method: "POST", headers, body: JSON.stringify({ openingCash: 100, openingReason: "INICIO_EXPEDIENTE", notes: "Abertura automatizada do teste integrado" })
   });
+
+  // Venda à vista deve criar pagamento, evento contábil e movimento de caixa
+  // atomicamente, sem uma segunda chamada para /api/payments.
+  const atomicSale = await api("/api/sales", {
+    method: "POST", headers, body: JSON.stringify({
+      customerId: customer.id, sellerId: user.id, paymentCondition: "AVISTA",
+      paymentMethodId: cash.id,
+      items: [{ description: "Venda à vista atômica", quantity: 1, unitPrice: 15 }]
+    })
+  });
+  assert(atomicSale.body.payments?.length === 1, "pagamento criado junto com a venda à vista");
+  assert(money(atomicSale.body.payments[0].amount) === 15, "valor do recebimento atômico");
+  assert(await db.accountingEvent.findUnique({ where: { idempotencyKey: "PAYMENT_RECEIVED:" + atomicSale.body.payments[0].id } }), "evento contábil do recebimento atômico");
+  assert(await db.cashMovement.findFirst({ where: { referenceId: atomicSale.body.id, kind: "ENTRADA", amount: 15 } }), "entrada no caixa do recebimento atômico");
+  let atomicFinance = await api("/api/financeiro", { headers });
+  assert(Math.abs(money(atomicFinance.body.summary.received) - 15) < .01, "financeiro reconhece recebimento da venda atômica");
+  await api("/api/sales/" + atomicSale.body.id + "/cancel", {
+    method: "POST", headers, body: JSON.stringify({ reason: "Limpeza do teste de recebimento atômico" })
+  });
+  atomicFinance = await api("/api/financeiro", { headers });
+  assert(Math.abs(money(atomicFinance.body.summary.received)) < .01, "estorno da venda atômica remove recebimento do resumo");
+
+  let immediateWithoutMethodFailed = false;
+  try {
+    await api("/api/sales", {
+      method: "POST", headers, body: JSON.stringify({
+        customerId: customer.id, sellerId: user.id, paymentCondition: "AVISTA",
+        items: [{ description: "Venda sem meio de recebimento", quantity: 1, unitPrice: 10 }]
+      })
+    });
+  } catch {
+    immediateWithoutMethodFailed = true;
+  }
+  assert(immediateWithoutMethodFailed, "bloqueio de venda à vista sem meio de recebimento");
 
   const sale = await api("/api/sales", {
     method: "POST", headers, body: JSON.stringify({

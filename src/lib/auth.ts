@@ -70,6 +70,12 @@ export async function requirePermission(permission: string) {
   return user;
 }
 
+export async function requireRoleAndPermission(roles: string[], permission: string) {
+  const user = await requireRole(roles);
+  if (user.permissions?.[permission] === false) throw new Error("FORBIDDEN");
+  return user;
+}
+
 export function hashToken(value: string) {
   return createHash("sha256").update(value).digest("hex");
 }

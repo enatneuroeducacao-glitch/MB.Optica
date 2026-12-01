@@ -38,7 +38,16 @@ export default function ContabilidadePage() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshingEvents, setRefreshingEvents] = useState(false);
+  const [eventCompetence, setEventCompetence] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  });
+  const [eventStatusFilter, setEventStatusFilter] = useState("TODOS");
+  const [eventSearch, setEventSearch] = useState("");
+  const [eventPage, setEventPage] = useState(1);
+  const [eventPageSize, setEventPageSize] = useState(20);
   const [eventToProcess, setEventToProcess] = useState<any>(null);
+  const [eventDetails, setEventDetails] = useState<any>(null);
   const [confirmation, setConfirmation] = useState<null | "prepare-structure" | "safe-mappings">(null);
   const [tab, setTab] = useState<"resumo"|"contas"|"periodos"|"lancamentos"|"relatorios"|"mapeamentos"|"eventos">("resumo");
   const [mappingData, setMappingData] = useState<any>({mappings:[],events:[],accounts:[],supportedEventTypes:[],integrationDiagnostics:null});
@@ -64,7 +73,9 @@ export default function ContabilidadePage() {
     const journalData = await journalResponse.json();
     if (!journalResponse.ok) throw new Error(journalData.error || "Não foi possível carregar o diário.");
     setEntries(journalData.entries || []);
-    const mappingResponse = await fetch("/api/contabilidade/mapeamentos", { cache: "no-store" });
+    const now = new Date();
+    const defaultCompetence = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const mappingResponse = await fetch(`/api/contabilidade/mapeamentos?competencia=${defaultCompetence}`, { cache: "no-store" });
     const mappingJson = await mappingResponse.json();
     if (!mappingResponse.ok) throw new Error(mappingJson.error || "Não foi possível carregar os mapeamentos.");
     setMappingData(mappingJson);
@@ -72,11 +83,18 @@ export default function ContabilidadePage() {
 
   useEffect(() => { load().catch((e) => setMessage(e.message)); }, [load]);
 
+  useEffect(() => {
+    if (tab !== "eventos") return;
+    refreshAccountingEvents();
+    // A mudança de competência recarrega somente a consulta da fila.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventCompetence, tab]);
+
   async function refreshAccountingEvents() {
     setRefreshingEvents(true);
     setMessage("");
     try {
-      const response = await fetch("/api/contabilidade/mapeamentos", { cache: "no-store" });
+      const response = await fetch(`/api/contabilidade/mapeamentos?competencia=${eventCompetence}`, { cache: "no-store" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Não foi possível atualizar a fila de eventos.");
       setMappingData(data);
@@ -85,6 +103,37 @@ export default function ContabilidadePage() {
       setMessage(error instanceof Error ? error.message : "Falha ao atualizar a fila de eventos.");
     } finally {
       setRefreshingEvents(false);
+    }
+  }
+
+  async function activateEventMapping(ev: any) {
+    const resolution = ev.mappingResolution;
+    const mappingId = resolution?.status === "INATIVO_UNICO" ? resolution.mapping?.id : null;
+    if (!mappingId) return;
+    const mapping = resolution.mapping;
+    const confirmed = window.confirm(
+      "Ativar o único mapeamento correspondente a este evento?\n\nDébito: " +
+      mapping.debitAccount.code + " — " + mapping.debitAccount.name +
+      "\nCrédito: " + mapping.creditAccount.code + " — " + mapping.creditAccount.name +
+      "\n\nA ativação não cria lançamento. O processamento continuará manual."
+    );
+    if (!confirmed) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const response = await fetch("/api/contabilidade/mapeamentos", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "SET_MAPPING_ACTIVE", id: mappingId, active: true }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Não foi possível ativar o mapeamento.");
+      setMessage("Mapeamento ativado. Nenhum lançamento foi criado; atualize a fila e processe o evento após conferir as contas.");
+      await load();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Falha ao ativar o mapeamento.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -239,14 +288,14 @@ export default function ContabilidadePage() {
       <div style={card}><h2 style={{fontSize:18,marginTop:0}}>Mapeamento de eventos contábeis</h2>
       <div style={{border:"1px solid var(--line)",borderRadius:10,padding:14,marginBottom:16}}>
         <strong>Preparar sugestões iniciais (inativas)</strong>
-        <p style={{fontSize:13,color:"var(--muted)",lineHeight:1.6}}>Cria sugestões inativas para venda reconhecida, despesa de fornecedor e cada meio de recebimento reconhecido: dinheiro/espécie, PIX e cartões. Na venda a prazo, a receita é reconhecida uma única vez e cada parcela recebida baixa Contas a Receber pela conta correspondente ao meio efetivamente utilizado. Crediário/carnê não é meio de liquidação. Meios não reconhecidos exigem revisão manual. Nenhum evento é processado automaticamente.</p>
+        <p style={{fontSize:13,color:"var(--muted)",lineHeight:1.6}}>Cria sugestões inativas para venda reconhecida, despesas de fornecedor (incluindo outra obrigação, com débito provisório em despesas operacionais), recebimentos e quitações por dinheiro ou PIX/transferência. A sugestão de outra obrigação exige conferência da natureza: aluguel pode ser despesa operacional; empréstimos, tributos e outras obrigações exigem conta específica. Cartões exigem mapeamento manual. Na venda a prazo, a receita é reconhecida uma única vez e cada parcela recebida baixa Contas a Receber pela conta correspondente ao meio efetivamente utilizado. Crediário/carnê não é meio de liquidação. Meios não reconhecidos exigem revisão manual. Nenhum evento é processado automaticamente.</p>
         <button type="button" disabled={busy||mappingData.accounts.length<4} style={{...button,opacity:busy||mappingData.accounts.length<4?0.55:1}} onClick={()=>setConfirmation("safe-mappings")}>Preparar sugestões inativas</button>
       </div>
       <p style={{fontSize:13,color:"var(--muted)"}}>Defina quais contas serão usadas para cada tipo de evento. O cadastro do mapeamento não ativa a contabilização automática; a integração só será habilitada após homologação das regras com a contabilidade responsável.</p>
-      <form onSubmit={async e=>{e.preventDefault();setBusy(true);setMessage("");setMappingConflict(null);try{const response=await fetch("/api/contabilidade/mapeamentos",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"CREATE_MAPPING",...mappingForm,paymentMethodId:mappingForm.eventType==="PAYMENT_RECEIVED"?mappingForm.paymentMethodId:null})});const data=await response.json();if(!response.ok){setMappingConflict({...((data.existingMapping&&typeof data.existingMapping==="object")?data.existingMapping:{}),diagnosticError:String(data.error||"A API recusou o cadastro sem informar a causa."),httpStatus:response.status,submittedEventType:mappingForm.eventType,submittedPaymentMethodId:mappingForm.eventType==="PAYMENT_RECEIVED"?mappingForm.paymentMethodId:"(não aplicável)",submittedDebitAccountId:mappingForm.debitAccountId,submittedCreditAccountId:mappingForm.creditAccountId,guidance:data.guidance||"A resposta não trouxe o mapeamento conflitante; conferir os registros retornados pela API."});throw new Error(data.error||"Não foi possível salvar o mapeamento.");}setMessage("Mapeamento cadastrado inativo.");setMappingForm({...mappingForm,paymentMethodId:"",description:""});await load();}catch(err){setMessage(err instanceof Error?err.message:"Falha ao salvar mapeamento.");if(err instanceof Error&&err.message.includes("já existe")){try{const refresh=await fetch("/api/contabilidade/mapeamentos",{cache:"no-store"});const fresh=await refresh.json();if(refresh.ok)setMappingData(fresh);}catch{}}}finally{setBusy(false);}}}>
+      <form onSubmit={async e=>{e.preventDefault();setBusy(true);setMessage("");setMappingConflict(null);try{const response=await fetch("/api/contabilidade/mapeamentos",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"CREATE_MAPPING",...mappingForm,paymentMethodId:["PAYMENT_RECEIVED","SUPPLIER_PAYMENT_MADE"].includes(mappingForm.eventType)?mappingForm.paymentMethodId:null})});const data=await response.json();if(!response.ok){setMappingConflict({...((data.existingMapping&&typeof data.existingMapping==="object")?data.existingMapping:{}),diagnosticError:String(data.error||"A API recusou o cadastro sem informar a causa."),httpStatus:response.status,submittedEventType:mappingForm.eventType,submittedPaymentMethodId:["PAYMENT_RECEIVED","SUPPLIER_PAYMENT_MADE"].includes(mappingForm.eventType)?mappingForm.paymentMethodId:"(não aplicável)",submittedDebitAccountId:mappingForm.debitAccountId,submittedCreditAccountId:mappingForm.creditAccountId,guidance:data.guidance||"A resposta não trouxe o mapeamento conflitante; conferir os registros retornados pela API."});throw new Error(data.error||"Não foi possível salvar o mapeamento.");}setMessage("Mapeamento cadastrado inativo.");setMappingForm({...mappingForm,paymentMethodId:"",description:""});await load();}catch(err){setMessage(err instanceof Error?err.message:"Falha ao salvar mapeamento.");if(err instanceof Error&&err.message.includes("já existe")){try{const refresh=await fetch("/api/contabilidade/mapeamentos",{cache:"no-store"});const fresh=await refresh.json();if(refresh.ok)setMappingData(fresh);}catch{}}}finally{setBusy(false);}}}>
       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(220px,1fr))",gap:12}}>
-      <label style={{fontSize:13,fontWeight:700}}>Evento<select style={field} value={mappingForm.eventType} onChange={e=>setMappingForm({...mappingForm,eventType:e.target.value,paymentMethodId:e.target.value==="PAYMENT_RECEIVED"?mappingForm.paymentMethodId:""})}>{mappingData.supportedEventTypes.map((v:string)=><option key={v} value={v}>{({SALE_RECOGNIZED:"Venda reconhecida",PAYMENT_RECEIVED:"Recebimento de venda",SALE_REFUNDED:"Devolução de venda",PAYMENT_REVERSED:"Estorno de recebimento",SUPPLIER_EXPENSE_RECOGNIZED:"Despesa de fornecedor (legado)",SUPPLIER_EXPENSE_RECOGNIZED_MERCADORIA_REVENDA:"Compra de mercadorias para revenda",SUPPLIER_EXPENSE_RECOGNIZED_DESPESA_OPERACIONAL:"Despesa operacional",SUPPLIER_EXPENSE_RECOGNIZED_IMPOSTO_TAXA:"Impostos e taxas",SUPPLIER_EXPENSE_RECOGNIZED_PROLABORE_RETIRADA:"Pró-labore / retirada",SUPPLIER_EXPENSE_RECOGNIZED_OUTRA_OBRIGACAO:"Outra obrigação",SUPPLIER_PAYMENT_MADE:"Pagamento a fornecedor"} as Record<string,string>)[v]||v}</option>)}</select></label>
-      {mappingForm.eventType==="PAYMENT_RECEIVED" && <label style={{fontSize:13,fontWeight:700}}>Meio de pagamento<select required style={field} value={mappingForm.paymentMethodId} onChange={e=>setMappingForm({...mappingForm,paymentMethodId:e.target.value})}><option value="">Selecione o meio de pagamento</option>{mappingData.paymentMethods.map((method:any)=><option key={method.id} value={method.id}>{method.name}{method.isCash?" — Dinheiro":""}</option>)}</select><small style={{display:"block",marginTop:5,color:"var(--muted)",fontWeight:400}}>Crie uma regra separada para cada meio de pagamento. O mapeamento ficará inativo até ativação manual.</small></label>}
+      <label style={{fontSize:13,fontWeight:700}}>Evento<select style={field} value={mappingForm.eventType} onChange={e=>setMappingForm({...mappingForm,eventType:e.target.value,paymentMethodId:["PAYMENT_RECEIVED","SUPPLIER_PAYMENT_MADE"].includes(e.target.value)?mappingForm.paymentMethodId:""})}>{mappingData.supportedEventTypes.map((v:string)=><option key={v} value={v}>{({SALE_RECOGNIZED:"Venda reconhecida",PAYMENT_RECEIVED:"Recebimento de venda",SALE_REFUNDED:"Devolução de venda",PAYMENT_REVERSED:"Estorno de recebimento",SUPPLIER_EXPENSE_RECOGNIZED:"Despesa de fornecedor (legado)",SUPPLIER_EXPENSE_RECOGNIZED_MERCADORIA_REVENDA:"Compra de mercadorias para revenda",SUPPLIER_EXPENSE_RECOGNIZED_DESPESA_OPERACIONAL:"Despesa operacional",SUPPLIER_EXPENSE_RECOGNIZED_IMPOSTO_TAXA:"Impostos e taxas",SUPPLIER_EXPENSE_RECOGNIZED_PROLABORE_RETIRADA:"Pró-labore / retirada",SUPPLIER_EXPENSE_RECOGNIZED_OUTRA_OBRIGACAO:"Outra obrigação",SUPPLIER_PAYMENT_MADE:"Pagamento a fornecedor"} as Record<string,string>)[v]||v}</option>)}</select></label>
+      {["PAYMENT_RECEIVED","SUPPLIER_PAYMENT_MADE"].includes(mappingForm.eventType) && <label style={{fontSize:13,fontWeight:700}}>Meio de pagamento<select required style={field} value={mappingForm.paymentMethodId} onChange={e=>setMappingForm({...mappingForm,paymentMethodId:e.target.value})}><option value="">Selecione o meio de pagamento</option>{mappingData.paymentMethods.map((method:any)=><option key={method.id} value={method.id}>{method.name}{method.isCash?" — Dinheiro":""}</option>)}</select><small style={{display:"block",marginTop:5,color:"var(--muted)",fontWeight:400}}>Crie uma regra separada para cada meio de pagamento. O mapeamento ficará inativo até ativação manual.</small></label>}
       <label style={{fontSize:13,fontWeight:700}}>Conta de débito<select required style={field} value={mappingForm.debitAccountId} onChange={e=>setMappingForm({...mappingForm,debitAccountId:e.target.value})}><option value="">Selecione</option>{mappingData.accounts.map((a:any)=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></label>
       <label style={{fontSize:13,fontWeight:700}}>Conta de crédito<select required style={field} value={mappingForm.creditAccountId} onChange={e=>setMappingForm({...mappingForm,creditAccountId:e.target.value})}><option value="">Selecione</option>{mappingData.accounts.map((a:any)=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></label>
       </div>
@@ -255,30 +304,103 @@ export default function ContabilidadePage() {
       </form></div>
       {mappingData.integrationDiagnostics&&<div style={card}><h2 style={{fontSize:18,marginTop:0}}>Diagnóstico da integração</h2><p style={{fontSize:13,color:"var(--muted)"}}>Contagens históricas somente para leitura. Elas ajudam a verificar se existem operações registradas e eventos contábeis; não comprovam, isoladamente, falhas de integração.</p><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:10}}>{[{label:"Vendas registradas",value:mappingData.integrationDiagnostics.salesCount},{label:"Recebimentos registrados",value:mappingData.integrationDiagnostics.paymentsCount},{label:"Eventos de venda",value:mappingData.integrationDiagnostics.saleEventsCount},{label:"Eventos de recebimento",value:mappingData.integrationDiagnostics.paymentEventsCount},{label:"Eventos pendentes/erro",value:mappingData.integrationDiagnostics.pendingEventsCount}].map((item:any)=><div key={item.label} style={{border:"1px solid var(--line)",borderRadius:8,padding:12}}><div style={{fontSize:12,color:"var(--muted)"}}>{item.label}</div><strong style={{fontSize:22}}>{item.value}</strong></div>)}</div><p style={{fontSize:12,color:"var(--muted)",marginBottom:0}}>Para testar o fluxo, compare uma operação nova feita após a publicação com os eventos gerados. Não crie operações fictícias em produção.</p></div>}
       {mappingConflict && <div role="alert" style={{...card,borderColor:"#c98a32",marginTop:14}}><h3 style={{fontSize:16,marginTop:0}}>Mapeamento já existente — diagnóstico</h3><p style={{fontSize:13,color:"var(--muted)"}}>Resposta da tentativa de cadastro. Nenhum dado foi alterado.</p><div style={{border:"1px solid var(--line)",borderRadius:8,padding:10,marginBottom:12,fontSize:13,overflowWrap:"anywhere"}}><strong>Mensagem da API:</strong> {mappingConflict.diagnosticError||"Não informada"}<div><strong>Código HTTP:</strong> {mappingConflict.httpStatus||"Não informado"}</div><div><strong>Evento solicitado:</strong> {eventLabels[mappingConflict.submittedEventType]||mappingConflict.submittedEventType||"Não informado"}</div><div><strong>ID do meio de pagamento enviado:</strong> {mappingConflict.submittedPaymentMethodId||"Não informado"}</div><div><strong>Orientação:</strong> {mappingConflict.guidance||"Verifique o identificador e o registro existente."}</div></div><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(190px,1fr))",gap:10,fontSize:13}}><div><strong>Evento</strong><div>{eventLabels[mappingConflict.eventType]||mappingConflict.eventType||"Não informado"}</div></div><div><strong>Meio de pagamento</strong><div>{mappingConflict.paymentMethod?.name||"Meio não localizado"}{mappingConflict.paymentMethodId?" (ID: "+mappingConflict.paymentMethodId+")":""}</div></div><div><strong>ID do mapeamento</strong><div style={{overflowWrap:"anywhere"}}>{mappingConflict.id||"Não informado"}</div></div><div><strong>Débito</strong><div>{mappingConflict.debitAccount?.code||"—"} — {mappingConflict.debitAccount?.name||"—"}</div></div><div><strong>Crédito</strong><div>{mappingConflict.creditAccount?.code||"—"} — {mappingConflict.creditAccount?.name||"—"}</div></div><div><strong>Estado</strong><div>{mappingConflict.active?"Ativo":"Inativo"}</div></div></div><button type="button" style={{...secondary,marginTop:12}} onClick={()=>setMappingConflict(null)}>Fechar diagnóstico</button></div>}
-      <div style={card}><h2 style={{fontSize:18,marginTop:0}}>Mapeamentos cadastrados</h2>{mappingData.mappings.length===0?<p style={{fontSize:13,color:"var(--muted)"}}>Nenhum mapeamento cadastrado.</p>:<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}><thead><tr>{["Evento","Meio de pagamento","Débito","Crédito","Estado","Ação"].map(v=><th key={v} style={{textAlign:"left",padding:9,borderBottom:"1px solid var(--line)"}}>{v}</th>)}</tr></thead><tbody>{mappingData.mappings.map((m:any)=><tr key={m.id}><td style={{padding:9,borderBottom:"1px solid var(--line)"}}>{eventLabels[m.eventType]||m.eventType}<div style={{fontSize:11,color:"var(--muted)"}}>{m.description}</div><div style={{fontSize:10,color:"var(--muted)"}}>ID: {m.id}</div></td><td style={{padding:9,borderBottom:"1px solid var(--line)"}}>{m.eventType!=="PAYMENT_RECEIVED"?"—":m.paymentMethod?.name||(m.paymentMethodId?"Meio não localizado (ID: "+m.paymentMethodId+")":"Meio não definido")}</td><td style={{padding:9,borderBottom:"1px solid var(--line)"}}>{m.debitAccount?.code} — {m.debitAccount?.name}</td><td style={{padding:9,borderBottom:"1px solid var(--line)"}}>{m.creditAccount?.code} — {m.creditAccount?.name}</td><td style={{padding:9,borderBottom:"1px solid var(--line)"}}>{m.active?"Ativo":"Inativo"}</td><td style={{padding:9,borderBottom:"1px solid var(--line)"}}><button style={secondary} onClick={async()=>{setBusy(true);try{const response=await fetch("/api/contabilidade/mapeamentos",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"SET_MAPPING_ACTIVE",id:m.id,active:!m.active})});const data=await response.json();if(!response.ok)throw new Error(data.error||"Falha ao atualizar.");setMessage("Mapeamento atualizado.");await load();}catch(err){setMessage(err instanceof Error?err.message:"Falha ao atualizar.");}finally{setBusy(false);}}}>{m.active?"Desativar":"Ativar"}</button></td></tr>)}</tbody></table></div>}</div>
+      <div style={card}><h2 style={{fontSize:18,marginTop:0}}>Mapeamentos cadastrados</h2>{mappingData.mappings.length===0?<p style={{fontSize:13,color:"var(--muted)"}}>Nenhum mapeamento cadastrado.</p>:<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}><thead><tr>{["Evento","Meio de pagamento","Débito","Crédito","Estado","Ação"].map(v=><th key={v} style={{textAlign:"left",padding:9,borderBottom:"1px solid var(--line)"}}>{v}</th>)}</tr></thead><tbody>{mappingData.mappings.map((m:any)=><tr key={m.id}><td style={{padding:9,borderBottom:"1px solid var(--line)"}}>{eventLabels[m.eventType]||m.eventType}<div style={{fontSize:11,color:"var(--muted)"}}>{m.description}</div><div style={{fontSize:10,color:"var(--muted)"}}>ID: {m.id}</div></td><td style={{padding:9,borderBottom:"1px solid var(--line)"}}>{!["PAYMENT_RECEIVED","SUPPLIER_PAYMENT_MADE"].includes(m.eventType)?"—":m.paymentMethod?.name||(m.paymentMethodId?"Meio não localizado (ID: "+m.paymentMethodId+")":"Meio não definido")}</td><td style={{padding:9,borderBottom:"1px solid var(--line)"}}>{m.debitAccount?.code} — {m.debitAccount?.name}</td><td style={{padding:9,borderBottom:"1px solid var(--line)"}}>{m.creditAccount?.code} — {m.creditAccount?.name}</td><td style={{padding:9,borderBottom:"1px solid var(--line)"}}>{m.active?"Ativo":"Inativo"}</td><td style={{padding:9,borderBottom:"1px solid var(--line)"}}><button style={secondary} onClick={async()=>{setBusy(true);try{const response=await fetch("/api/contabilidade/mapeamentos",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"SET_MAPPING_ACTIVE",id:m.id,active:!m.active})});const data=await response.json();if(!response.ok)throw new Error(data.error||"Falha ao atualizar.");setMessage("Mapeamento atualizado.");await load();}catch(err){setMessage(err instanceof Error?err.message:"Falha ao atualizar.");}finally{setBusy(false);}}}>{m.active?"Desativar":"Ativar"}</button></td></tr>)}</tbody></table></div>}</div>
     </div>}
     {tab==="eventos" && <div style={{display:"grid",gap:18}}>
       <div style={card}>
         <h2 style={{fontSize:18,marginTop:0}}>Fila de eventos contábeis</h2>
-        <p style={{fontSize:13,color:"var(--muted)"}}>Confira o estado e os erros dos eventos. O processamento é manual e gera um lançamento contábil definitivo; revise antes o mapeamento e as contas.</p>
-        <div style={{display:"flex",gap:10,flexWrap:"wrap",marginBottom:14}}>
+        <p style={{fontSize:13,color:"var(--muted)"}}>Por padrão, são exibidos os eventos da competência atual. Consulte os meses anteriores pela pesquisa. A fila é somente de consulta; o processamento continua manual e definitivo.</p>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(190px,1fr))",gap:12,marginBottom:14}}>
+          <label style={{fontSize:12,fontWeight:700,color:"var(--muted)"}}>Competência
+            <input type="month" value={eventCompetence} onChange={e=>{setEventCompetence(e.target.value);setEventPage(1);}} style={field}/>
+          </label>
+          <label style={{fontSize:12,fontWeight:700,color:"var(--muted)"}}>Situação
+            <select value={eventStatusFilter} onChange={e=>{setEventStatusFilter(e.target.value);setEventPage(1);}} style={field}>
+              <option value="TODOS">Todas as situações</option>
+              <option value="PENDENTE">Pendentes</option>
+              <option value="PROCESSANDO">Em processamento</option>
+              <option value="ERRO">Com erro</option>
+              <option value="PROCESSADO">Processados</option>
+            </select>
+          </label>
+          <label style={{fontSize:12,fontWeight:700,color:"var(--muted)"}}>Pesquisar evento
+            <input value={eventSearch} onChange={e=>{setEventSearch(e.target.value);setEventPage(1);}} placeholder="Evento, origem, ID ou descrição..." style={field}/>
+          </label>
+        </div>
+        <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"center",marginBottom:14}}>
           <span style={{...secondary,cursor:"default"}}>Total: {mappingData.events.length}</span>
           <span style={{...secondary,cursor:"default"}}>Pendentes: {mappingData.events.filter((ev:any)=>ev.status==="PENDENTE").length}</span>
           <span style={{...secondary,cursor:"default"}}>Com erro: {mappingData.events.filter((ev:any)=>ev.status==="ERRO").length}</span>
           <span style={{...secondary,cursor:"default"}}>Processados: {mappingData.events.filter((ev:any)=>ev.status==="PROCESSADO").length}</span>
           <button type="button" disabled={busy||refreshingEvents} style={{...secondary,opacity:busy||refreshingEvents?0.65:1}} onClick={refreshAccountingEvents}>{refreshingEvents?"Atualizando…":"Atualizar fila"}</button>
         </div>
-        {mappingData.events.length===0 ? <p style={{fontSize:13,color:"var(--muted)"}}>Nenhum evento contábil encontrado.</p> : <div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}><thead><tr>{["Evento","Origem","Estado","Erro / detalhe","Ação"].map(v=><th key={v} style={{textAlign:"left",padding:9,borderBottom:"1px solid var(--line)"}}>{v}</th>)}</tr></thead><tbody>{mappingData.events.map((ev:any)=><tr key={ev.id}><td style={{padding:9,borderBottom:"1px solid var(--line)"}}><strong>{eventLabels[ev.eventType]||ev.eventType}</strong><div style={{fontSize:11,color:"var(--muted)",wordBreak:"break-word"}}>Chave de prevenção de duplicidade: {ev.idempotencyKey}</div>
-                    <details style={{marginTop:8,fontSize:12}}>
-                      <summary style={{cursor:"pointer",fontWeight:700}}>Consultar detalhes (somente leitura)</summary>
-                      <div style={{marginTop:8,padding:10,border:"1px solid var(--line)",borderRadius:8,background:"var(--surface)"}}>
-                        {ev.payload && typeof ev.payload === "object" && Object.keys(ev.payload).length > 0 ? Object.entries(ev.payload as Record<string, unknown>).map(([key,value]) => {
-                          const labels: Record<string,string> = {amount:"Valor (R$)",entryDate:"Data da operação",description:"Descrição",paymentMethodId:"Identificador do meio de pagamento",paymentMethodName:"Meio de pagamento",isCash:"É dinheiro?",cardMachineId:"Identificador da máquina de cartão",cardFeeAmount:"Taxa do cartão (R$)",cardNetAmount:"Valor líquido do cartão (R$)",reference:"Referência"};
-                          const displayValue = key === "amount" || key === "cardFeeAmount" || key === "cardNetAmount" ? (typeof value === "number" ? value.toLocaleString("pt-BR",{style:"currency",currency:"BRL"}) : value == null ? "Não informado" : String(value)) : key === "entryDate" && typeof value === "string" ? new Date(value).toLocaleString("pt-BR") : key === "isCash" ? (value === true ? "Sim" : value === false ? "Não" : "Não informado") : value == null || value === "" ? "Não informado" : typeof value === "object" ? JSON.stringify(value) : String(value);
-                          return <div key={key} style={{display:"grid",gridTemplateColumns:"minmax(140px,220px) minmax(0,1fr)",gap:8,padding:"4px 0",borderBottom:"1px solid var(--line)",overflowWrap:"anywhere"}}><strong>{labels[key] || key}</strong><span>{displayValue}</span></div>;
-                        }) : <p style={{margin:0,color:"var(--muted)"}}>Este evento não possui detalhes adicionais registrados.</p>}
+        {mappingData.events.length===0 ? <p style={{fontSize:13,color:"var(--muted)"}}>Nenhum evento encontrado nesta competência.</p> : (() => {
+          const normalize = (value: unknown) => String(value ?? "").toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+          const filteredEvents = mappingData.events.filter((ev:any) => {
+            if (eventStatusFilter !== "TODOS" && ev.status !== eventStatusFilter) return false;
+            const payload = ev.payload && typeof ev.payload === "object" ? ev.payload : {};
+            const searchable = [eventLabels[ev.eventType] || ev.eventType, ev.sourceDisplay, sourceLabels[ev.sourceType], ev.sourceId, ev.id, ev.idempotencyKey, ev.errorMessage, payload.description, payload.reference, payload.paymentMethodName, payload.paymentMethod].join(" ");
+            return normalize(searchable).includes(normalize(eventSearch));
+          });
+          const totalPages = Math.max(1, Math.ceil(filteredEvents.length / eventPageSize));
+          const currentPage = Math.min(eventPage, totalPages);
+          const pageEvents = filteredEvents.slice((currentPage - 1) * eventPageSize, currentPage * eventPageSize);
+          return <>
+            <div style={{display:"flex",justifyContent:"space-between",gap:12,alignItems:"center",flexWrap:"wrap",marginBottom:10,fontSize:12,color:"var(--muted)"}}>
+              <span>Exibindo {filteredEvents.length ? (currentPage - 1) * eventPageSize + 1 : 0}–{Math.min(currentPage * eventPageSize, filteredEvents.length)} de {filteredEvents.length} eventos</span>
+              <label style={{display:"flex",alignItems:"center",gap:8}}>Registros por página
+                <select value={eventPageSize} onChange={e=>{setEventPageSize(Number(e.target.value));setEventPage(1);}} style={{...field,width:88,marginTop:0,padding:8}}>
+                  <option value={10}>10</option><option value={20}>20</option><option value={50}>50</option>
+                </select>
+              </label>
+            </div>
+            {filteredEvents.length===0 ? <p style={{fontSize:13,color:"var(--muted)"}}>Nenhum evento corresponde aos filtros informados.</p> : <div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}><thead><tr>{["Evento","Origem","Estado","Erro / detalhe","Ação"].map(v=><th key={v} style={{textAlign:"left",padding:9,borderBottom:"1px solid var(--line)"}}>{v}</th>)}</tr></thead><tbody>{pageEvents.map((ev:any)=><tr key={ev.id}><td style={{padding:9,borderBottom:"1px solid var(--line)"}}><strong>{eventLabels[ev.eventType]||ev.eventType}</strong><div style={{fontSize:11,color:"var(--muted)",wordBreak:"break-word"}}>Chave de prevenção de duplicidade: {ev.idempotencyKey}</div>
+                      <button type="button" style={{...secondary,marginTop:8,fontSize:12}} onClick={()=>setEventDetails(ev)}>Consultar detalhes (somente leitura)</button>
+                      <div style={{marginTop:8,padding:9,borderRadius:8,border:"1px solid var(--line)",background:"var(--surface)",fontSize:12}}>
+                        <strong>Diagnóstico do mapeamento: </strong>
+                        <span style={{color:ev.mappingResolution?.status==="ATIVO"?"#287443":ev.mappingResolution?.status==="INATIVO_UNICO"?"#9a641e":"var(--danger)"}}>
+                          {({ATIVO:"Ativo e compatível",INATIVO_UNICO:"Cadastrado, mas inativo",AUSENTE:"Não cadastrado",AMBIGUO:"Mais de uma regra correspondente",MULTIPLOS_ATIVOS:"Mais de uma regra ativa",CONTAS_INATIVAS:"Conta(s) inativa(s)"} as Record<string,string>)[ev.mappingResolution?.status]||"Não diagnosticado"}
+                        </span>
+                        <div style={{marginTop:4,color:"var(--muted)"}}>{ev.mappingResolution?.explanation||"Atualize a fila para consultar o diagnóstico."}</div>
+                        {ev.mappingResolution?.mapping && <div style={{marginTop:5}}>Débito: {ev.mappingResolution.mapping.debitAccount.code} — {ev.mappingResolution.mapping.debitAccount.name}<br/>Crédito: {ev.mappingResolution.mapping.creditAccount.code} — {ev.mappingResolution.mapping.creditAccount.name}</div>}
+                        {ev.mappingResolution?.status==="INATIVO_UNICO" && <button type="button" disabled={busy} style={{...secondary,marginTop:8}} onClick={()=>activateEventMapping(ev)}>Ativar mapeamento correspondente</button>}
                       </div>
-                    </details></td><td style={{padding:9,borderBottom:"1px solid var(--line)"}}>{sourceLabels[ev.sourceType]||ev.sourceType} · {ev.sourceId}</td><td style={{padding:9,borderBottom:"1px solid var(--line)"}}>{eventStatusLabels[ev.status]||ev.status}</td><td style={{padding:9,borderBottom:"1px solid var(--line)",color:ev.errorMessage?"var(--danger)":"var(--muted)"}}>{ev.errorMessage||"Nenhum erro registrado"}</td><td style={{padding:9,borderBottom:"1px solid var(--line)"}}>{ev.status!=="PROCESSADO" ? <button disabled={busy} style={secondary} onClick={()=>setEventToProcess(ev)}>Processar evento</button> : "Concluído"}</td></tr>)}</tbody></table></div>}
+                      </td><td style={{padding:9,borderBottom:"1px solid var(--line)"}}>{ev.sourceDisplay||((sourceLabels[ev.sourceType]||ev.sourceType)+" · "+ev.sourceId)}</td><td style={{padding:9,borderBottom:"1px solid var(--line)"}}>{eventStatusLabels[ev.status]||ev.status}</td><td style={{padding:9,borderBottom:"1px solid var(--line)",color:ev.errorMessage?"var(--danger)":"var(--muted)"}}>{ev.errorMessage||"Nenhum erro registrado"}</td><td style={{padding:9,borderBottom:"1px solid var(--line)"}}>{ev.status!=="PROCESSADO" ? <button disabled={busy} style={secondary} onClick={()=>setEventToProcess(ev)}>Processar evento</button> : "Concluído"}</td></tr>)}</tbody></table></div>}
+            <div style={{display:"flex",justifyContent:"flex-end",alignItems:"center",gap:10,marginTop:14}}>
+              <button type="button" disabled={currentPage<=1} style={{...secondary,opacity:currentPage<=1?0.5:1}} onClick={()=>setEventPage(p=>Math.max(1,p-1))}>Anterior</button>
+              <span style={{fontSize:12,color:"var(--muted)"}}>Página {currentPage} de {totalPages}</span>
+              <button type="button" disabled={currentPage>=totalPages} style={{...secondary,opacity:currentPage>=totalPages?0.5:1}} onClick={()=>setEventPage(p=>Math.min(totalPages,p+1))}>Próxima</button>
+            </div>
+          </>;
+        })()}
+      </div>
+    </div>}
+    {eventDetails && <div role="presentation" onMouseDown={(e)=>{if(e.target===e.currentTarget)setEventDetails(null);}} style={{position:"fixed",inset:0,zIndex:1001,background:"rgba(15,23,42,.58)",display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+      <div role="dialog" aria-modal="true" aria-labelledby="event-details-title" style={{width:"min(100%,780px)",maxHeight:"88vh",overflowY:"auto",background:"var(--surface)",color:"var(--text)",border:"1px solid var(--line)",borderRadius:16,boxShadow:"0 24px 80px rgba(0,0,0,.28)",padding:24}}>
+        <div style={{display:"flex",alignItems:"flex-start",justifyContent:"space-between",gap:12,marginBottom:16}}>
+          <div><h2 id="event-details-title" style={{fontSize:20,margin:"0 0 5px"}}>Detalhes do evento contábil</h2><p style={{margin:0,fontSize:13,color:"var(--muted)"}}>Consulta somente leitura. Nenhum dado será alterado.</p></div>
+          <button type="button" aria-label="Fechar detalhes" onClick={()=>setEventDetails(null)} style={secondary}>Fechar</button>
+        </div>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(220px,1fr))",gap:10,marginBottom:16}}>
+          <div style={{border:"1px solid var(--line)",borderRadius:8,padding:10}}><div style={{fontSize:11,color:"var(--muted)"}}>Evento</div><strong>{eventLabels[eventDetails.eventType]||eventDetails.eventType}</strong></div>
+          <div style={{border:"1px solid var(--line)",borderRadius:8,padding:10}}><div style={{fontSize:11,color:"var(--muted)"}}>Origem</div><strong>{eventDetails.sourceDisplay||((sourceLabels[eventDetails.sourceType]||eventDetails.sourceType)+" · "+eventDetails.sourceId)}</strong></div>
+          <div style={{border:"1px solid var(--line)",borderRadius:8,padding:10}}><div style={{fontSize:11,color:"var(--muted)"}}>Estado</div><strong>{eventStatusLabels[eventDetails.status]||eventDetails.status}</strong></div>
+          <div style={{border:"1px solid var(--line)",borderRadius:8,padding:10}}><div style={{fontSize:11,color:"var(--muted)"}}>Data do registro</div><strong>{new Date(eventDetails.createdAt).toLocaleString("pt-BR")}</strong></div>
+        </div>
+        <div style={{border:"1px solid var(--line)",borderRadius:10,overflow:"hidden",marginBottom:14}}>
+          <div style={{padding:12,borderBottom:"1px solid var(--line)",background:"var(--surface)"}}><strong style={{fontSize:13}}>Dados registrados na origem</strong></div>
+          {eventDetails.payload && typeof eventDetails.payload==="object" && Object.keys(eventDetails.payload).length>0 ? Object.entries(eventDetails.payload as Record<string,unknown>).map(([key,value])=>{
+            const labels:Record<string,string>={amount:"Valor (R$)",entryDate:"Data da operação",description:"Descrição",paymentMethodId:"Identificador do meio de pagamento",paymentMethodName:"Meio de pagamento",paymentMethod:"Meio de pagamento (origem)",isCash:"É dinheiro?",cardMachineId:"Identificador da máquina de cartão",cardFeeAmount:"Taxa do cartão (R$)",cardNetAmount:"Valor líquido do cartão (R$)",reference:"Referência",accountId:"Identificador da conta",supplierId:"Identificador do fornecedor",classification:"Classificação"};
+            const displayValue=key==="amount"||key==="cardFeeAmount"||key==="cardNetAmount"?(typeof value==="number"?value.toLocaleString("pt-BR",{style:"currency",currency:"BRL"}):value==null?"Não informado":String(value)):key==="entryDate"&&typeof value==="string"?new Date(value).toLocaleString("pt-BR"):key==="isCash"?(value===true?"Sim":value===false?"Não":"Não informado"):value==null||value===""?"Não informado":typeof value==="object"?JSON.stringify(value):String(value);
+            return <div key={key} style={{display:"grid",gridTemplateColumns:"minmax(150px,220px) minmax(0,1fr)",gap:12,padding:"9px 12px",borderBottom:"1px solid var(--line)",fontSize:13,alignItems:"start"}}>
+              <strong style={{overflowWrap:"anywhere"}}>{labels[key]||key}</strong><span style={{minWidth:0,overflowWrap:"anywhere",wordBreak:"break-word"}}>{displayValue}</span>
+            </div>;
+          }):<p style={{padding:12,margin:0,color:"var(--muted)"}}>Este evento não possui detalhes adicionais registrados.</p>}
+        </div>
+        <div style={{border:"1px solid var(--line)",borderRadius:10,padding:12,marginBottom:12}}>
+          <div style={{fontSize:11,color:"var(--muted)",marginBottom:5}}>Chave de prevenção de duplicidade</div><code style={{display:"block",fontSize:12,whiteSpace:"normal",overflowWrap:"anywhere"}}>{eventDetails.idempotencyKey}</code>
+        </div>
+        {eventDetails.errorMessage&&<div role="alert" style={{border:"1px solid var(--danger)",borderRadius:10,padding:12,color:"var(--danger)",fontSize:13}}><strong>Erro registrado</strong><div style={{marginTop:4,overflowWrap:"anywhere"}}>{eventDetails.errorMessage}</div></div>}
       </div>
     </div>}
     {eventToProcess && <div role="presentation" onMouseDown={(e)=>{if(e.target===e.currentTarget&&!busy)setEventToProcess(null);}} style={{position:"fixed",inset:0,zIndex:1000,background:"rgba(15,23,42,.58)",display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
@@ -289,7 +411,7 @@ export default function ContabilidadePage() {
           <button type="button" aria-label="Fechar" disabled={busy} onClick={()=>setEventToProcess(null)} style={{...secondary,padding:"4px 10px"}}>✕</button>
         </div>
         <div style={{border:"1px solid var(--line)",borderRadius:10,overflow:"hidden",marginBottom:14}}>
-          {[["Evento",eventLabels[eventToProcess.eventType]||eventToProcess.eventType],["Origem",(sourceLabels[eventToProcess.sourceType]||eventToProcess.sourceType)+" · "+eventToProcess.sourceId],["Valor",eventToProcess.payload?.amount!=null?Number(eventToProcess.payload.amount).toLocaleString("pt-BR",{style:"currency",currency:"BRL"}):"Não informado"],["Meio de pagamento",eventToProcess.payload?.paymentMethodName||"Não informado"],["Estado",eventStatusLabels[eventToProcess.status]||eventToProcess.status],["Chave de prevenção de duplicidade",eventToProcess.idempotencyKey||"Não informada"]].map(([label,value])=><div key={label} style={{display:"grid",gridTemplateColumns:"minmax(130px, .8fr) minmax(0,1.2fr)",gap:12,padding:"10px 12px",borderBottom:"1px solid var(--line)",fontSize:13,overflowWrap:"anywhere"}}><strong>{label}</strong><span>{value}</span></div>)}
+          {[["Evento",eventLabels[eventToProcess.eventType]||eventToProcess.eventType],["Origem",eventToProcess.sourceDisplay||((sourceLabels[eventToProcess.sourceType]||eventToProcess.sourceType)+" · "+eventToProcess.sourceId)],["Valor",eventToProcess.payload?.amount!=null?Number(eventToProcess.payload.amount).toLocaleString("pt-BR",{style:"currency",currency:"BRL"}):"Não informado"],["Data do evento",eventToProcess.payload?.entryDate||eventToProcess.createdAt?new Date(eventToProcess.payload?.entryDate||eventToProcess.createdAt).toLocaleDateString("pt-BR",{timeZone:"America/Sao_Paulo"}):"Não informada"],["Meio de pagamento",["PAYMENT_RECEIVED","SUPPLIER_PAYMENT_MADE"].includes(eventToProcess.eventType)?(eventToProcess.payload?.paymentMethodName||eventToProcess.payload?.paymentMethod||"Não informado"):"Não se aplica — reconhecimento da despesa"],["Situação do mapeamento",({ATIVO:"Ativo e compatível",INATIVO_UNICO:"Cadastrado, mas inativo",AUSENTE:"Não cadastrado",AMBIGUO:"Mais de uma regra correspondente",MULTIPLOS_ATIVOS:"Mais de uma regra ativa",CONTAS_INATIVAS:"Conta(s) inativa(s)"} as Record<string,string>)[eventToProcess.mappingResolution?.status]||"Não diagnosticado"],["Detalhe do mapeamento",eventToProcess.mappingResolution?.explanation||"Atualize a fila para consultar."],["Estado",eventStatusLabels[eventToProcess.status]||eventToProcess.status],["Chave de prevenção de duplicidade",eventToProcess.idempotencyKey||"Não informada"]].map(([label,value])=><div key={label} style={{display:"grid",gridTemplateColumns:"minmax(130px, .8fr) minmax(0,1.2fr)",gap:12,padding:"10px 12px",borderBottom:"1px solid var(--line)",fontSize:13,overflowWrap:"anywhere"}}><strong>{label}</strong><span>{value}</span></div>)}
         </div>
         <div style={{background:"rgba(217,119,6,.09)",border:"1px solid rgba(217,119,6,.28)",borderRadius:10,padding:12,marginBottom:18,fontSize:13,lineHeight:1.5}}>
           <strong style={{display:"block",marginBottom:4}}>Atenção: ação definitiva</strong>
@@ -297,7 +419,7 @@ export default function ContabilidadePage() {
         </div>
         <div style={{display:"flex",justifyContent:"flex-end",gap:10,flexWrap:"wrap"}}>
           <button type="button" disabled={busy} style={secondary} onClick={()=>setEventToProcess(null)}>Cancelar</button>
-          <button type="button" disabled={busy||eventToProcess.status==="PROCESSADO"} style={{...button,opacity:busy||eventToProcess.status==="PROCESSADO"?0.6:1}} onClick={async()=>{setBusy(true);setMessage("");try{const response=await fetch("/api/contabilidade/eventos/processar",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({eventId:eventToProcess.id})});const data=await response.json();if(!response.ok)throw new Error(data.error||"Falha ao processar evento.");setMessage(data.alreadyProcessed?"Evento já estava contabilizado; nenhuma duplicidade foi criada.":"Evento contabilizado com sucesso.");setEventToProcess(null);await load();}catch(err){setMessage(err instanceof Error?err.message:"Falha ao processar evento.");}finally{setBusy(false);}}}>{busy?"Processando…":"Confirmar e processar"}</button>
+          <button type="button" disabled={busy||eventToProcess.status==="PROCESSADO"} style={{...button,opacity:busy||eventToProcess.status==="PROCESSADO"?0.6:1}} onClick={async()=>{setBusy(true);setMessage("");try{const response=await fetch("/api/contabilidade/eventos/processar",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({eventId:eventToProcess.id})});const data=await response.json();if(!response.ok)throw new Error(data.error||"Falha ao processar evento.");setMessage(data.alreadyProcessed?"Evento já estava contabilizado; nenhuma duplicidade foi criada.":"Evento contabilizado com sucesso.");setEventToProcess(null);await load();}catch(err){setMessage(err instanceof Error?err.message:"Falha ao processar evento.");try{await load();}catch{}}finally{setBusy(false);}}}>{busy?"Processando…":"Confirmar e processar"}</button>
         </div>
       </div>
     </div>}

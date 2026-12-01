@@ -1,14 +1,14 @@
 {
   "schema": "mb-optica.beepstart-historico-mensal.v1",
-  "source": "BeepStart Backup 2026-10-05",
-  "sourceSha256": "579EBB9BD97AEAB8A2C056108C0DD162D8B9227F61B5062DE4347EFC9E0CDDBC",
+  "source": "BeepStart Backup 2026-10-05 — agregado reconciliado",
+  "sourceSha256": "96DF3B31D9A513154A5D0AA4A73E72B3DC8920E6CDA29938F686F9CCE8F84650",
   "generatedAt": "2026-10-21",
   "summary": {
     "months": 28,
     "sales": 466,
     "total": 206657.9,
     "canceledSalesExcluded": 9,
-    "canceledTotalExcluded": 1375
+    "canceledTotalExcluded": 1574.98
   },
   "monthly": [
     {
@@ -179,5 +179,14 @@
       "total": 5674,
       "partial": true
     }
-  ]
+  ],
+  "reconciliation": {
+    "referenceFile": "MB-Gestao-Faturamento-Agregado-Mensal.json",
+    "recognizedTotal": 206657.9,
+    "months": 28,
+    "correctedCompetencies": [
+      "2024-12"
+    ],
+    "note": "Reconciliação do agregado mensal; nenhuma venda individual incluída."
+  }
 }

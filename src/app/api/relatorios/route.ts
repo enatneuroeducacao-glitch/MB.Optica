@@ -1,5 +1,7 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRoleAndPermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 
 const n=(v:any)=>Number(v||0);
 const startOfDay=(d:Date)=>{const x=new Date(d);x.setHours(0,0,0,0);return x};
@@ -7,12 +9,13 @@ const daysAgo=(days:number)=>{const d=new Date();d.setDate(d.getDate()-days);ret
 
 export async function GET(){
   try{
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "relatorios");
     const today=startOfDay(new Date());
     const since=daysAgo(365);
     const storeSettings=await db.storeSettings.findFirst({where:{active:true},select:{shiftStartTime:true,shiftEndTime:true,timeTrackingEnabled:true,timezone:true}});
     const [customers,products,orders,sales,accounts,settlements,cashSessions,stockMovements,quotes,prescriptions,appointments,auditLogs,fiscalDocuments,users,suppliers]=await Promise.all([
       db.customer.findMany({select:{id:true,name:true,cpfCnpj:true,phone:true,active:true,createdAt:true}}),
-      db.product.findMany({include:{category:{select:{name:true}},supplier:{select:{name:true}},movements:true}}),
+      db.product.findMany({include:{category:{select:{name:true}},supplier:{select:{name:true}},lots:{where:{archived:false},select:{quantity:true}}}}),
       db.opticalOrder.findMany({include:{customer:{select:{name:true}},seller:{select:{name:true}},items:true,events:true},orderBy:{createdAt:"desc"},take:1000}),
       db.sale.findMany({include:{customer:{select:{name:true}},seller:{select:{name:true}},items:{include:{product:{select:{code:true,description:true}}}},payments:{include:{method:{select:{name:true}}}},accounts:true,fiscalDocument:true},orderBy:{createdAt:"desc"},take:1000}),
       db.account.findMany({include:{customer:{select:{name:true}},supplier:{select:{name:true}},sale:{select:{number:true}}}}),
@@ -28,7 +31,13 @@ export async function GET(){
       db.supplier.findMany({include:{products:{select:{id:true}}},orderBy:{name:"asc"}})
     ]);
 
-    const activeSales=sales.filter((s:any)=>!s.canceled);
+    // Outubro/2026: o período integrado confirmado pelo responsável começa em 17/10.
+    // Preserva os registros anteriores no banco, mas não os mistura ao faturamento desta integração.
+    const isInConfirmedOctoberPeriod=(sale:any)=>{
+      const date=new Date(sale.createdAt);
+      return !(date.getUTCFullYear()===2026 && date.getUTCMonth()===9 && date.getUTCDate()<17);
+    };
+    const activeSales=sales.filter((s:any)=>!s.canceled&&isInConfirmedOctoberPeriod(s));
     const saleTotal=activeSales.reduce((a:number,s:any)=>a+n(s.total),0);
     const saleCost=activeSales.reduce((a:number,s:any)=>a+s.items.reduce((x:number,i:any)=>x+n(i.unitCost)*n(i.quantity),0),0);
     const paid=settlements.filter((x:any)=>x.account.type==="RECEBER").reduce((a:number,x:any)=>a+n(x.amount),0);
@@ -39,7 +48,8 @@ export async function GET(){
     const cashBalance=cashSessionsOpen.reduce((total:number,c:any)=>total+n(c.openingCash)+c.movements.filter((m:any)=>["ENTRADA","REFORCO"].includes(m.kind)).reduce((a:number,m:any)=>a+n(m.amount),0)-c.movements.filter((m:any)=>["SAIDA","SANGRIA"].includes(m.kind)).reduce((a:number,m:any)=>a+n(m.amount),0),0);
 
     const stock=products.map((p:any)=>{
-      const quantity=p.movements.reduce((a:number,m:any)=>a+([ "ENTRADA","AJUSTE","DEVOLUCAO" ].includes(m.type)?n(m.quantity):-n(m.quantity)),0);
+      // Mantém o relatório alinhado à tela de estoque: lotes não arquivados são a fonte do saldo atual.
+      const quantity=p.lots.reduce((a:number,l:any)=>a+n(l.quantity),0);
       return {id:p.id,code:p.code,description:p.description,category:p.category?.name||"",brand:p.brand||"",quantity,minimum:n(p.minimumStock),cost:n(p.cost),salePrice:n(p.salePrice)};
     });
     const lowStock=stock.filter((p:any)=>p.quantity<=p.minimum);
@@ -82,7 +92,8 @@ export async function GET(){
       if(!s.canceled&&!s.sellerId)push("CRÍTICO","VENDA","Venda #"+s.number+" sem vendedor","Sale",s.id);
     });
     orders.forEach((o:any)=>{
-      if(["ENTREGUE","PRONTO"].includes(o.status)&&!o.dueDate)push("ALERTA","PEDIDO","Pedido #"+o.number+" sem data de entrega definida","OpticalOrder",o.id);
+      if(o.status==="PRONTO"&&!o.dueDate)push("ALERTA","PEDIDO","Pedido #"+o.number+" pronto para entrega sem data prevista definida","OpticalOrder",o.id);
+      if(o.status==="ENTREGUE"&&!o.deliveredAt)push("ATENÇÃO","PEDIDO","Pedido #"+o.number+" entregue sem data efetiva de entrega registrada. Regularize o histórico se necessário.","OpticalOrder",o.id);
       if(o.status==="EM_PRODUCAO"&&!o.laboratory)push("CRÍTICO","LABORATÓRIO","Pedido #"+o.number+" em produção sem laboratório","OpticalOrder",o.id);
     });
     fiscalDocuments.forEach((f:any)=>{
@@ -113,6 +124,6 @@ export async function GET(){
       inconsistencies
     });
   }catch(error){
-    return NextResponse.json({error:"Não foi possível gerar os relatórios",detail:String(error)},{status:500});
+    return apiError(error,"Não foi possível gerar os relatórios.");
   }
 }

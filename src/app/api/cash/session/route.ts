@@ -1,9 +1,13 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRoleAndPermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 import {Prisma} from "@prisma/client";
 import {writeAudit} from "@/lib/audit";
 
 export async function GET(){
+  try{
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "financeiro");
   const session=await db.cashSession.findFirst({
     where:{closedAt:null},
     orderBy:{openedAt:"desc"},
@@ -24,11 +28,16 @@ export async function GET(){
   const closingPending=(localHour*60+localMinute)>=((closingHour||0)*60+(closingMinute||0)) && openedDay<=today;
   const pendingSinceMinutes=closingPending?Math.max(0,localHour*60+localMinute-((closingHour||0)*60+(closingMinute||0))):0;
   return NextResponse.json({...session,closingPending,pendingSinceMinutes,closingTime,businessDate:today});
+  }catch(error){
+    return apiError(error,"Não foi possível consultar a sessão de caixa.");
+  }
 }
 
 export async function POST(req:Request){
   try{
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "financeiro");
     const b=await req.json();
+    if(b.openingCash===undefined||b.openingCash===null||String(b.openingCash).trim()==="") throw new Error("Informe o valor inicial contado para abrir o caixa");
     const openingCash=Number(b.openingCash);
     const openingReason=String(b.openingReason||"");
     const allowedReasons=new Set(["INICIO_EXPEDIENTE","REABERTURA","TROCA_OPERADOR","OUTRO"]);
@@ -49,6 +58,6 @@ export async function POST(req:Request){
     },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
     return NextResponse.json(session,{status:201});
   }catch(error){
-    return NextResponse.json({error:"Não foi possível abrir o caixa",detail:String(error)},{status:400});
+    return apiError(error,"Não foi possível abrir o caixa.");
   }
 }
