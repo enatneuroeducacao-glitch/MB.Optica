@@ -2,8 +2,15 @@ import {NextResponse} from "next/server";
 import {requireRole} from "@/lib/auth";
 
 const resendBase="https://api.resend.com";
+const authHeaders=(key:string)=>({Authorization:"Bearer "+key,Accept:"application/json"});
 
-export async function GET(){
+async function getJson(key:string,path:string){
+  const r=await fetch(resendBase+path,{headers:authHeaders(key),cache:"no-store"});
+  const data=await r.json().catch(()=>({}));
+  return {ok:r.ok,data};
+}
+
+export async function GET(req:Request){
   try{
     const user=await requireRole(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO","LABORATORIO"]);
     const key=process.env.RESEND_API_KEY;

@@ -1,5 +1,7 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRoleAndPermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 
 const num=(value:any)=>Number(value||0);
 const money=(value:number)=>Math.round(value*100)/100;
@@ -40,6 +42,7 @@ const stockQuantity=(product:any)=>{
 
 export async function GET(){
   try{
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "relatorios");
     const now=new Date();
     const today=startOfDay(now);
     const tomorrow=new Date(today);
@@ -73,6 +76,7 @@ export async function GET(){
       db.sale.findMany({
         where:{canceled:false,createdAt:{gte:previousMonthStart,lt:monthStart}},
         select:{
+          createdAt:true,
           total:true,
           discount:true,
           surcharge:true,
@@ -86,6 +90,7 @@ export async function GET(){
           code:true,
           description:true,
           minimumStock:true,
+          stockControlled:true,
           cost:true,
           salePrice:true,
           supplierId:true,
@@ -93,7 +98,7 @@ export async function GET(){
         }
       }),
       db.account.findMany({
-        where:{type:"RECEBER",status:{in:["PENDENTE","PARCIAL"]}},
+        where:{type:"RECEBER",status:{in:["PENDENTE","PARCIAL"]},writtenOffAt:null},
         select:{id:true,description:true,customerId:true,supplierId:true,amount:true,paidAmount:true,dueDate:true,status:true,customer:{select:{name:true}}}
       }),
       db.account.findMany({
@@ -103,6 +108,7 @@ export async function GET(){
       db.account.findMany({
         where:{
           status:{in:["PENDENTE","PARCIAL"]},
+          writtenOffAt:null,
           dueDate:{lt:today}
         },
         select:{id:true,description:true,type:true,amount:true,paidAmount:true,dueDate:true,status:true,customerId:true,customer:{select:{name:true}}}
@@ -137,8 +143,13 @@ export async function GET(){
     const grossSalesBeforeDiscount=sales.reduce((sum,sale)=>sum+(sale.items||[]).reduce((lineSum,item)=>lineSum+num(item.total),0)+num(sale.surcharge),0);
     const discountPercent=grossSalesBeforeDiscount>0?(discountTotal/grossSalesBeforeDiscount)*100:0;
 
-    const previousTotal=previousMonthSales.reduce((sum,sale)=>sum+num(sale.total),0);
-    const previousCost=previousMonthSales.reduce(
+    // Em outubro/2026, considerar somente o intervalo integrado e validado: 17 a 31/10.
+    const validPreviousMonthSales=previousMonthSales.filter(sale=>{
+      const date=new Date(sale.createdAt);
+      return !(date.getUTCFullYear()===2026&&date.getUTCMonth()===9&&date.getUTCDate()<17);
+    });
+    const previousTotal=validPreviousMonthSales.reduce((sum,sale)=>sum+num(sale.total),0);
+    const previousCost=validPreviousMonthSales.reduce(
       (sum,sale)=>sum+(sale.items||[]).reduce(
         (lineSum,item)=>lineSum+num(item.unitCost)*num(item.quantity),
         0
@@ -146,7 +157,7 @@ export async function GET(){
       0
     );
     const previousMargin=previousTotal-previousCost;
-    const previousDiscountTotal=previousMonthSales.reduce((sum,sale)=>sum+num(sale.discount),0);
+    const previousDiscountTotal=validPreviousMonthSales.reduce((sum,sale)=>sum+num(sale.discount),0);
     const previousMarginPercent=previousTotal>0?(previousMargin/previousTotal)*100:0;
     const marginVariationPoints=grossMarginPercent-previousMarginPercent;
     const marginVariationPercent=previousMarginPercent!==0?(marginVariationPoints/Math.abs(previousMarginPercent))*100:null;
@@ -190,6 +201,7 @@ export async function GET(){
         description:product.description,
         quantity,
         minimumStock:num(product.minimumStock),
+        stockControlled:product.stockControlled!==false,
         cost:money(num(product.cost)),
         salePrice:money(num(product.salePrice)),
         stockCost:money(quantity*num(product.cost)),
@@ -197,29 +209,29 @@ export async function GET(){
         supplierId:product.supplierId,
         soldThisMonth:num(soldQuantityMap.get(product.id)),
         reorderQuantity:Math.max(0,num(product.minimumStock)-quantity),
-        status:quantity<0?"NEGATIVO":quantity===0?"ZERADO":quantity<=num(product.minimumStock)?"ABAIXO_MINIMO":"OK"
+        status:product.stockControlled===false?"NAO_CONTROLADO":quantity<0?"NEGATIVO":quantity===0?"ZERADO":quantity<=num(product.minimumStock)?"ABAIXO_MINIMO":"OK"
       };
     });
 
-    const lowStock=stock.filter(item=>item.quantity>0&&item.quantity<=item.minimumStock);
+    const controlledStock=stock.filter(item=>item.stockControlled);
+    const lowStock=controlledStock.filter(item=>item.quantity>0&&item.quantity<=item.minimumStock);
     const belowCostProducts=stock
       .filter(item=>item.salePrice>0&&item.salePrice<item.cost)
       .map(item=>({id:item.id,code:item.code,description:item.description,cost:item.cost,salePrice:item.salePrice,difference:money(item.salePrice-item.cost)}))
       .slice(0,50);
-    const zeroStock=stock.filter(item=>item.quantity<=0);
-    const negativeStock=stock.filter(item=>item.quantity<0);
-    const criticalStock=stock
+    const zeroStock=controlledStock.filter(item=>item.quantity<=0);
+    const negativeStock=controlledStock.filter(item=>item.quantity<0);
+    const criticalStock=controlledStock
       .filter(item=>item.status!=="OK")
       .sort((a,b)=>{
         const rank=(x:any)=>x.status==="NEGATIVO"?0:x.status==="ZERADO"?1:2;
         return rank(a)-rank(b)||b.reorderQuantity-a.reorderQuantity;
-      })
-      .slice(0,50);
-    const replenishment=stock
+      });
+    const replenishment=controlledStock
       .filter(item=>item.reorderQuantity>0)
       .sort((a,b)=>b.reorderQuantity-a.reorderQuantity)
       .slice(0,50);
-    const stockCoverage=stock.filter(item=>item.soldThisMonth>0).map(item=>({
+    const stockCoverage=controlledStock.filter(item=>item.soldThisMonth>0).map(item=>({
       id:item.id,code:item.code,description:item.description,quantity:item.quantity,soldThisMonth:item.soldThisMonth,
       estimatedDaysCoverage:Math.round((item.quantity/item.soldThisMonth)*new Date().getDate()),
       status:item.status
@@ -718,11 +730,13 @@ export async function GET(){
       },
       estoque:{
         produtosAtivos:stock.length,
+        produtosComControleDeEstoque:controlledStock.length,
+        produtosSemControleDeEstoque:stock.length-controlledStock.length,
         estoqueBaixo:lowStock.length,
         estoqueZero:zeroStock.length,
         estoqueNegativo:negativeStock.length,
-        valorCusto:money(stock.reduce((sum,item)=>sum+item.stockCost,0)),
-        valorVenda:money(stock.reduce((sum,item)=>sum+item.stockRetail,0)),
+        valorCusto:money(controlledStock.reduce((sum,item)=>sum+item.stockCost,0)),
+        valorVenda:money(controlledStock.reduce((sum,item)=>sum+item.stockRetail,0)),
         itensCriticos:criticalStock,
         reposicaoNecessaria:replenishment,
         coberturaCritica:stockCoverage
@@ -773,6 +787,7 @@ export async function GET(){
         ativos:suppliers.length,
         comProdutos:suppliers.filter(supplier=>supplier.products.length>0).length,
         semProdutos:suppliersWithoutProducts.length,
+        semProdutosDetalhes:suppliersWithoutProducts.map(item=>({id:item.id,name:item.name,products:item.products,payable:item.payable,overdue:item.overdue})),
         totalAPararFornecedores:money(totalSupplierPayable),
         vencido:money(supplierIndicators.reduce((sum,item)=>sum+item.overdue,0)),
         concentracao:supplierIndicators.slice(0,10),
@@ -788,9 +803,6 @@ export async function GET(){
       alertas:[...delinquencyAlerts,...alerts]
     });
   }catch(error){
-    return NextResponse.json(
-      {error:"Não foi possível gerar os indicadores gerenciais",detail:String(error)},
-      {status:500}
-    );
+    return apiError(error,"Não foi possível gerar os indicadores gerenciais.");
   }
 }

@@ -2,6 +2,8 @@
 
 import {useEffect,useMemo,useState} from "react";
 import {StatusBadge} from "@/components/StatusBadge";
+import DocumentActions from "@/components/DocumentActions";
+import {buildOpticalOrderDocument} from "@/lib/documents";
 
 type Customer={id:string;name:string;cpfCnpj?:string|null;phone?:string|null;email?:string|null};
 type Prescription={
@@ -116,6 +118,7 @@ export default function Pedidos(){
  const [search,setSearch]=useState("");
  const [customerQuery,setCustomerQuery]=useState("");
  const [productQueries,setProductQueries]=useState<Record<number,string>>({});
+  useEffect(()=>{if(!msg)return;const text=msg.trim();const lower=text.toLocaleLowerCase("pt-BR");const kind=/(não foi possível|falha|erro|inválid|não identificado|obrigatório|selecione|revise|bloqueou)/i.test(text)?"error":/(atualizado|criado|excluído|salvo|concluído|registrado|entregue)/i.test(text)?"success":"info";const href=/sessão administrativa|acesso|permissão/i.test(lower)?"/configuracoes":"/pedidos";window.dispatchEvent(new CustomEvent("mb:notice",{detail:{title:kind==="error"?"Não foi possível concluir o pedido":kind==="success"?"Pedido — operação concluída":"Informação do pedido",detail:text,kind,actionHref:kind==="error"?href:undefined,actionLabel:kind==="error"?(href==="/configuracoes"?"Verificar acesso e permissões":"Abrir pedidos em nova aba"):undefined,code:kind==="error"?"ORDER_OPERATION":undefined}}));setMsg("");},[msg]);
 
  const load=async()=>{
   const [o,c,p,rx]=await Promise.all([fetch("/api/orders"),fetch("/api/customers"),fetch("/api/products"),fetch("/api/prescriptions")]);
@@ -261,7 +264,7 @@ export default function Pedidos(){
    <div><span className="eyebrow">OPERAÇÃO</span><h1>Pedidos</h1><p>Transforme o orçamento em produção, acompanhe o laboratório e finalize a entrega.</p></div>
    <button className="primary" onClick={openNew}>+ Novo pedido</button>
   </div>
-  {msg&&<div className="panel" style={{padding:12,marginBottom:12}}>{msg}</div>}
+
 
   <div className="status-strip">{Object.keys(next).map(s=><div key={s}><span className="dot"></span><b>{s.replaceAll("_"," ")}</b></div>)}</div>
 
@@ -325,7 +328,7 @@ export default function Pedidos(){
   {selected&&<div className="panel" style={{padding:20,marginTop:12}}>
    <div className="panel-heading" style={{padding:0,marginBottom:12}}>
     <div><span className="eyebrow">PEDIDO #{selected.number}</span><h2>{selected.customer?.name}</h2><p>{selected.laboratory||"Laboratório não informado"} · Entrega: {dateBR(selected.dueDate)}</p></div>
-    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="secondary" onClick={()=>printLabAndOS(selected)}>🖨 Laboratório + O.S.</button>{!["ENTREGUE","CANCELADO","DEVOLVIDO"].includes(selected.status)&&<button className="secondary" onClick={()=>openEdit(selected)}>Editar</button>}{!["ENTREGUE","CANCELADO","DEVOLVIDO"].includes(selected.status)&&<button className="secondary" onClick={()=>removeOrder(selected)}>Excluir</button>}<button className="secondary" onClick={()=>setSelected(null)}>Fechar</button></div>
+    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="secondary" onClick={()=>printLabAndOS(selected)}>🖨 Laboratório + O.S.</button><DocumentActions payload={() => buildOpticalOrderDocument(selected)} />{!["ENTREGUE","CANCELADO","DEVOLVIDO"].includes(selected.status)&&<button className="secondary" onClick={()=>openEdit(selected)}>Editar</button>}{!["ENTREGUE","CANCELADO","DEVOLVIDO"].includes(selected.status)&&<button className="secondary" onClick={()=>removeOrder(selected)}>Excluir</button>}<button className="secondary" onClick={()=>setSelected(null)}>Fechar</button></div>
    </div>
    <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8,marginBottom:12}}>
     <div className="panel" style={{padding:10}}><small>Status</small><div><StatusBadge status={selected.status}/></div></div>

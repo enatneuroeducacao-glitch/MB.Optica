@@ -1,11 +1,13 @@
+import {syncPublishedProductStocks} from "@/lib/site-stock-sync";
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
-import {requireRole} from "@/lib/auth";
+import {requireRoleAndPermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 import {writeAudit} from "@/lib/audit";
 
 export async function POST(req:Request){
  try{
-  const actor=await requireRole(["ADMIN","GERENTE","LABORATORIO"]);
+  const actor=await requireRoleAndPermission(["ADMIN","GERENTE","LABORATORIO"],"estoque");
   const b=await req.json();
   if(!Array.isArray(b.items)||!b.items.length)throw new Error("Informe os itens do inventário");
 
@@ -48,6 +50,12 @@ export async function POST(req:Request){
    }
    return reconciled;
   });
-  return NextResponse.json({success:true,items:result},{status:201});
- }catch(error){return NextResponse.json({error:error instanceof Error?error.message:"Não foi possível concluir o inventário."},{status:400});}
+  const siteSync=await syncPublishedProductStocks(result.map(item=>item.productId));
+  return NextResponse.json({success:true,items:result,siteSync},{status:201});
+ }catch(error){
+  if(error instanceof Error && (error.message==="UNAUTHORIZED" || error.message==="FORBIDDEN")){
+   return apiError(error,"Não foi possível concluir o inventário.");
+  }
+  return NextResponse.json({error:error instanceof Error?error.message:"Não foi possível concluir o inventário."},{status:400});
+ }
 }

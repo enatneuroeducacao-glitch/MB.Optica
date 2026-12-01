@@ -1,8 +1,10 @@
+import {syncPublishedProductStocks} from "@/lib/site-stock-sync";
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
 import {Prisma} from "@prisma/client";
 import {requireRole} from "@/lib/auth";
 import {writeAudit} from "@/lib/audit";
+import {enqueueAccountingEvent} from "@/lib/accounting-events";
 
 const money=(v:any)=>Number(v||0);
 
@@ -220,6 +222,17 @@ export async function POST(req:Request,{params}:{params:Promise<{id:string}>}){
         refundRecord.accountId=refundAccount.id;
       }
 
+      if(refundAmount>0){
+        const returnKey=[...requested.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([itemId,quantity])=>itemId+":"+quantity).join("|");
+        await enqueueAccountingEvent(tx, {
+          eventType: "SALE_REFUNDED",
+          sourceType: "PartialSaleReturn",
+          sourceId: sale.id,
+          idempotencyKey: "SALE_REFUNDED:PARTIAL:" + sale.id + ":" + returnKey,
+          payload: { amount: refundAmount, entryDate: new Date().toISOString(), description: "Devolução parcial da venda #" + sale.number + " — " + reason },
+        });
+      }
+
       await writeAudit(tx,{
         action:"CREATE",
         entity:"PartialSaleReturn",
@@ -244,7 +257,10 @@ export async function POST(req:Request,{params}:{params:Promise<{id:string}>}){
       };
     },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
 
-    return NextResponse.json(result,{status:201});
+    const saleItemIds=b.items.map((item:any)=>String(item.saleItemId||"")).filter(Boolean);
+    const movements=await db.stockMovement.findMany({where:{reference:"DEVOLUCAO_PARCIAL",referenceId:{in:saleItemIds}},select:{productId:true}});
+    const siteSync=await syncPublishedProductStocks(movements.map(m=>m.productId));
+    return NextResponse.json({...result,siteSync},{status:201});
   }catch(error){
     return NextResponse.json({
       error:error instanceof Error?error.message:"Não foi possível registrar a devolução parcial"

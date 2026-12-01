@@ -1,11 +1,13 @@
+import {syncPublishedProductStock} from "@/lib/site-stock-sync";
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
-import {requireRole} from "@/lib/auth";
+import {requireRoleAndPermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 import {writeAudit} from "@/lib/audit";
 
 export async function POST(req:Request){
  try{
-  const actor=await requireRole(["ADMIN","GERENTE","LABORATORIO","VENDEDOR"]);
+  const actor=await requireRoleAndPermission(["ADMIN","GERENTE","LABORATORIO","VENDEDOR"],"estoque");
   const b=await req.json();
   if(!b.productId)throw new Error("productId é obrigatório");
   const quantity=Number(b.quantity);
@@ -42,6 +44,12 @@ export async function POST(req:Request){
    await writeAudit(tx,{action:"CREATE",entity:"StockMovement",entityId:movement.id,userId:actor.id,metadata:{type:"DEVOLUCAO",direction,quantity,consumed,lotId,referenceId:b.referenceId}});
    return {movement,direction,consumed,lotId};
   });
-  return NextResponse.json(result,{status:201});
- }catch(error){return NextResponse.json({error:error instanceof Error?error.message:"Não foi possível registrar a devolução."},{status:400});}
+  const siteSync=await syncPublishedProductStock(result.movement.productId);
+  return NextResponse.json({...result,siteSync},{status:201});
+ }catch(error){
+  if(error instanceof Error && (error.message==="UNAUTHORIZED" || error.message==="FORBIDDEN")){
+   return apiError(error,"Não foi possível registrar a devolução.");
+  }
+  return NextResponse.json({error:error instanceof Error?error.message:"Não foi possível registrar a devolução."},{status:400});
+ }
 }

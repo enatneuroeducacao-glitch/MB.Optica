@@ -1,25 +1,31 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
 import {writeAudit} from "@/lib/audit";
-import {requireRole} from "@/lib/auth";
+import {requireRoleAndPermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 
 export async function GET(){
-  const data=await db.opticalOrder.findMany({
-    include:{
-      customer:true,
-      prescription:true,
-      items:true,
-      events:{orderBy:{createdAt:"asc"}}
-    },
-    orderBy:{createdAt:"desc"},
-    take:100
-  });
-  return NextResponse.json(data);
+  try{
+    await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","LABORATORIO"], "pedidos");
+    const data=await db.opticalOrder.findMany({
+      include:{
+        customer:true,
+        prescription:true,
+        items:true,
+        events:{orderBy:{createdAt:"asc"}}
+      },
+      orderBy:{createdAt:"desc"},
+      take:100
+    });
+    return NextResponse.json(data);
+  }catch(error){
+    return apiError(error,"Não foi possível carregar os pedidos ópticos.");
+  }
 }
 
 export async function POST(req:Request){
   try{
-    const actor=await requireRole(["ADMIN","GERENTE","VENDEDOR","LABORATORIO"]);
+    const actor=await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","LABORATORIO"], "pedidos");
     const b=await req.json();
     if(!b.customerId) throw new Error("customerId é obrigatório");
 
@@ -34,6 +40,10 @@ export async function POST(req:Request){
       if(!seller) throw new Error("Vendedor não encontrado ou inativo");
     }
 
+    const initialStatus=String(b.status||"ORCAMENTO");
+    if(!["ORCAMENTO","PEDIDO"].includes(initialStatus)) throw new Error("Status inicial inválido para criação do pedido");
+    if(initialStatus==="PEDIDO"&&!String(b.laboratory||"").trim()) throw new Error("Informe o laboratório para criar o pedido diretamente como PEDIDO");
+
     const items=Array.isArray(b.items)?b.items:[];
     if(!items.length) throw new Error("O pedido precisa ter pelo menos um item");
     const normalizedItems=items.map((item:any)=>{
@@ -43,21 +53,28 @@ export async function POST(req:Request){
       if(!Number.isFinite(unitPrice)||unitPrice<0) throw new Error("Preço de item inválido");
       return {productId:item.productId?String(item.productId):undefined,description:String(item.description||"Item óptico").trim(),kind:String(item.kind||"OUTRO").trim(),eye:item.eye?String(item.eye).trim():undefined,quantity,unitPrice};
     });
-    const total=normalizedItems.reduce((sum:number,item:{quantity:number;unitPrice:number})=>sum+item.quantity*item.unitPrice,0);
+    const subtotal=normalizedItems.reduce((sum:number,item:{quantity:number;unitPrice:number})=>sum+item.quantity*item.unitPrice,0);
+    const discount=Number(b.discount??0);
+    if(!Number.isFinite(discount)||discount<0) throw new Error("Desconto inválido");
+    if(discount>subtotal) throw new Error("O desconto não pode ser maior que o subtotal");
+    const total=Math.max(0,subtotal-discount);
     if(b.total!==undefined&&(!Number.isFinite(Number(b.total))||Number(b.total)<0)) throw new Error("Total inválido");
 
     const order=await db.$transaction(async(tx)=>{
+      const lastOrder=await tx.opticalOrder.aggregate({_max:{number:true}});
       const created=await tx.opticalOrder.create({
-        data:{
+        data:{number:(lastOrder._max.number??0)+1,
           customerId:customer.id,
           prescriptionId:b.prescriptionId?String(b.prescriptionId):undefined,
           sellerId:b.sellerId?String(b.sellerId):undefined,
           dueDate:b.dueDate?new Date(b.dueDate):undefined,
           laboratory:b.laboratory?String(b.laboratory).trim():undefined,
           notes:b.notes?String(b.notes).trim():undefined,
+          status:initialStatus as any,
           total,
+          discount,
           items:{create:normalizedItems},
-          events:{create:{status:"ORCAMENTO",message:"Pedido óptico criado"}}
+          events:{create:{status:initialStatus as any,message:initialStatus==="PEDIDO"?"Pedido óptico criado pelo Atendimento":"Pedido óptico criado"}}
         },
         include:{items:true,events:true}
       });
@@ -66,9 +83,9 @@ export async function POST(req:Request){
     });
     return NextResponse.json(order,{status:201});
   }catch(error){
-    return NextResponse.json({
-      error:"Não foi possível criar o pedido óptico",
-      detail:String(error)
-    },{status:400});
+    if(error instanceof Error && (error.message==="UNAUTHORIZED" || error.message==="FORBIDDEN")){
+      return apiError(error,"Não foi possível criar o pedido óptico.");
+    }
+    return NextResponse.json({error:"Não foi possível criar o pedido óptico."},{status:400});
   }
 }

@@ -1,5 +1,6 @@
 export const PAGE_PERMISSIONS: Record<string, string> = {
   "/agenda": "agenda",
+  "/armacoes-terceiros": "armacoesTerceiros",
   "/mensagens": "mensagens",
   "/clientes": "clientes",
   "/receitas": "receitas",
@@ -11,6 +12,7 @@ export const PAGE_PERMISSIONS: Record<string, string> = {
   "/fornecedores": "fornecedores",
   "/vendas": "vendas",
   "/financeiro": "financeiro",
+  "/contabilidade": "contabilidade",
   "/relatorios": "relatorios",
   "/configuracoes": "configuracoes",
   "/migracao": "migracao",

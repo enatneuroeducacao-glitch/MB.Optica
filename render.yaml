@@ -9,13 +9,17 @@ services:
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /api/health
-    autoDeployTrigger: checksPass
+    autoDeployTrigger: commit
     domains:
       - gestao.mboptica.com.br
     envVars:
       - key: NODE_ENV
         value: production
+      - key: MB_OPTICA_OWNER_INSTANCE
+        value: "true"
       - key: AUTH_SECRET
         generateValue: true
+      - key: NEON_DATABASE_URL
+        sync: false
       - key: DATABASE_URL
         sync: false
