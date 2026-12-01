@@ -1,5 +1,7 @@
 "use client";
 import {useEffect,useMemo,useState} from "react";
+import DocumentActions from "@/components/DocumentActions";
+import {buildQuoteDocument} from "@/lib/documents";
 
 type Customer={id:string;name:string;cpfCnpj?:string|null;phone?:string|null};
 type Prescription={id:string;date:string;professional?:string|null;validUntil?:string|null};
@@ -12,29 +14,7 @@ const money=(v:any)=>Number(v||0).toLocaleString("pt-BR",{style:"currency",curre
 const dateBR=(v:any)=>v?new Date(v).toLocaleDateString("pt-BR"):"—";
 const esc=(v:any)=>String(v??"").replace(/[&<>"]/g,x=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[x]!));
 
-function printQuote(q:Quote){
- const win=window.open("","_blank","width=900,height=1000");
- if(!win){alert("Permita pop-ups para imprimir o orçamento.");return;}
- const items=q.items||[];
- const rows=items.map((i:any)=>"<tr><td>"+esc(i.description)+"</td><td>"+esc(i.kind||"—")+"</td><td>"+i.quantity+"</td><td>"+money(i.unitPrice)+"</td><td>"+money(Number(i.quantity)*Number(i.unitPrice))+"</td></tr>").join("");
- const subtotal=items.reduce((s:number,i:any)=>s+Number(i.quantity)*Number(i.unitPrice),0);
- const no="ORC-"+String(q.number).padStart(6,"0");
- win.document.write("<!doctype html><html><head><title>Orçamento "+no+" - MB Óptica</title><style>"+
- "@page{size:A4;margin:12mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#111;margin:0;font-size:12px}"+
- ".top{display:flex;justify-content:space-between;border-bottom:2px solid #111;padding-bottom:10px;margin-bottom:14px}.brand{font-size:22px;font-weight:700}.title{font-size:18px;font-weight:700}"+
- ".meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;border:1px solid #bbb;padding:10px;margin-bottom:14px}.section{border:1px solid #999;padding:10px;margin-bottom:12px}.section h2{font-size:13px;margin:0 0 8px}"+
- "table{width:100%;border-collapse:collapse}th,td{border:1px solid #ccc;padding:7px;text-align:left}th{font-size:10px;text-transform:uppercase}.total{text-align:right;margin-top:7px;font-weight:700}.grand{font-size:18px}.note{min-height:55px;border:1px solid #aaa;padding:8px}.footer{text-align:center;font-size:9px;margin-top:20px;color:#555}"+
- "</style></head><body>"+
- "<div class='top'><div><div class='brand'>MB ÓPTICA</div><div>Gestão inteligente</div></div><div class='title'>ORÇAMENTO "+no+"</div></div>"+
- "<div class='meta'><div><b>Cliente:</b> "+esc(q.customer?.name)+"</div><div><b>CPF/CNPJ:</b> "+esc(q.customer?.cpfCnpj||"—")+"</div><div><b>Telefone:</b> "+esc(q.customer?.phone||"—")+"</div><div><b>Data:</b> "+dateBR(q.createdAt)+"</div><div><b>Vendedor:</b> "+esc(q.seller?.name||"—")+"</div><div><b>Validade:</b> "+dateBR(q.validUntil)+"</div></div>"+
- "<div class='section'><h2>Itens do orçamento</h2><table><tr><th>Descrição</th><th>Tipo</th><th>Qtd.</th><th>Valor unit.</th><th>Total</th></tr>"+rows+"</table>"+
- "<div class='total'>Subtotal: "+money(subtotal)+"</div><div class='total'>Desconto: - "+money(q.discount)+"</div><div class='total'>Acréscimo: + "+money(q.surcharge)+"</div><div class='total grand'>TOTAL: "+money(q.total)+"</div></div>"+
- "<div class='section'><h2>Condições</h2><div class='meta'><div><b>Pagamento:</b> "+esc(q.paymentMethod||"A combinar")+"</div><div><b>Parcelas:</b> "+esc(q.installments||"—")+"</div><div><b>Entrada:</b> "+money(q.entryAmount)+"</div><div><b>Entrega prevista:</b> "+dateBR(q.deliveryDate)+"</div></div></div>"+
- "<div class='section'><h2>Observações</h2><div class='note'>"+esc(q.notes||"")+"</div></div>"+
- "<div class='footer'>Orçamento sujeito às condições informadas no momento da emissão. Documento comercial — MB Óptica.</div>"+
- "<script>window.onload=function(){window.focus();window.print();}</script></body></html>");
- win.document.close();
-}
+
 
 export default function Orcamentos(){
  const [customers,setCustomers]=useState<Customer[]>([]);
@@ -152,7 +132,7 @@ export default function Orcamentos(){
    <div className="row header"><span>Orçamento</span><span>Cliente</span><span>Data</span><span>Validade</span><span>Total</span><span>Status</span><span>Ações</span></div>
    {loading?<div style={{padding:20}}>Carregando...</div>:filtered.map(q=><div className="row" key={q.id}>
     <strong>ORC-{String(q.number).padStart(6,"0")}</strong><span>{q.customer?.name||"—"}</span><span>{dateBR(q.createdAt)}</span><span>{dateBR(q.validUntil)}</span><strong>{money(q.total)}</strong><span>{q.status}</span>
-    <div style={{display:"flex",gap:5,flexWrap:"wrap"}}><button className="secondary" onClick={()=>printQuote(q)}>Imprimir</button>{q.status!=="CONVERTIDO"&&q.status!=="CANCELADO"&&<button className="secondary" onClick={()=>changeStatus(q.id,q.status==="ABERTO"?"APROVADO":"ABERTO")}>{q.status==="ABERTO"?"Aprovar":"Reabrir"}</button>}{q.status!=="CONVERTIDO"&&q.status!=="CANCELADO"&&<button className="primary" onClick={()=>convert(q.id)}>Converter em O.S.</button>}</div>
+    <div style={{display:"flex",gap:5,flexWrap:"wrap"}}><DocumentActions payload={() => buildQuoteDocument(q)} />{q.status!=="CONVERTIDO"&&q.status!=="CANCELADO"&&<button className="secondary" onClick={()=>changeStatus(q.id,q.status==="ABERTO"?"APROVADO":"ABERTO")}>{q.status==="ABERTO"?"Aprovar":"Reabrir"}</button>}{q.status!=="CONVERTIDO"&&q.status!=="CANCELADO"&&<button className="primary" onClick={()=>convert(q.id)}>Converter em O.S.</button>}</div>
    </div>)}
    {!loading&&!filtered.length&&<div style={{padding:20,textAlign:"center",color:"var(--muted)"}}>Nenhum orçamento encontrado.</div>}
   </div></div>

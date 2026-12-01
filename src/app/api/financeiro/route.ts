@@ -1,5 +1,7 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRoleAndPermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 
 const money=(v:any)=>Number(v||0);
 const DEFAULT_SALARY_RULES=[
@@ -64,15 +66,26 @@ const payrollDefaults=()=>({ownerName:"Moni Becker",ownerRole:"Proprietária / A
 
 export async function GET(){
   try{
-    const [accounts,sales,openCash,methods,payrollSettings,fiscalConfig,payrollRecords,legacySales]=await Promise.all([
-      db.account.findMany({orderBy:{dueDate:"asc"},take:200,include:{customer:{select:{id:true,name:true}},supplier:{select:{id:true,name:true}},sale:{select:{number:true}}}}),
-      db.sale.findMany({where:{canceled:false},orderBy:{createdAt:"desc"},take:100,include:{customer:{select:{name:true}},payments:{include:{method:{select:{name:true}}}}}}),
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "financeiro");
+    const now=new Date();
+    const localParts=new Intl.DateTimeFormat("en-CA",{timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(now);
+    const localPart=(type:string)=>Number(localParts.find(part=>part.type===type)?.value||0);
+    const localYear=localPart("year"),localMonth=localPart("month"),localDay=localPart("day");
+    // São Paulo uses UTC-3. These boundaries match the month shown in the Vendas tab.
+    const monthStart=new Date(Date.UTC(localYear,localMonth-1,1,3));
+    const nextMonthStart=new Date(Date.UTC(localYear,localMonth,1,3));
+    const todayStart=new Date(Date.UTC(localYear,localMonth-1,localDay,3));
+    const tomorrowStart=new Date(todayStart.getTime()+24*60*60*1000);
+    const [accounts,sales,monthlySalesAggregate,todayPayments,allReceivedPayments,openCash,methods,payrollSettings,fiscalConfig,payrollRecords,legacySales,legacyAggregates]=await Promise.all([
+      db.account.findMany({orderBy:{dueDate:"asc"},take:200,include:{customer:{select:{id:true,name:true}},supplier:{select:{id:true,name:true}},sale:{select:{number:true}},settlements:{orderBy:{paidAt:"desc"},include:{paymentMethod:{select:{name:true}}}}}}),
+      db.sale.findMany({where:{canceled:false},orderBy:{createdAt:"desc"},take:100,include:{customer:{select:{name:true}}}}),
       db.cashSession.findFirst({where:{closedAt:null},orderBy:{openedAt:"desc"},include:{movements:{orderBy:{createdAt:"desc"},take:100}}}),
       db.paymentMethod.findMany({where:{active:true},orderBy:{name:"asc"}}),
       db.payrollSettings.findFirst({orderBy:{updatedAt:"desc"}}),
       db.fiscalConfig.findFirst({where:{active:true},orderBy:{updatedAt:"desc"}}),
       db.payrollRecord.findMany({orderBy:{competence:"desc"},take:60}),
-      db.legacyRecord.findMany({where:{collectionKey:"Venda",source:"BEEPSTART"},select:{payload:true}})
+      db.legacyRecord.findMany({where:{collectionKey:"Venda",source:"BEEPSTART"},select:{payload:true}}),
+      db.legacyRecord.findMany({where:{collectionKey:"FATURAMENTO_MENSAL",source:"BEEPSTART_AGREGADO"},select:{payload:true}})
     ]);
     let settings=payrollSettings;
     if(!settings){
@@ -84,13 +97,43 @@ export async function GET(){
       const key=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");
       const row=monthlyMap.get(key)||{month:key,revenue:0,sales:0}; row.revenue+=revenue; row.sales+=1; monthlyMap.set(key,row);
     };
+    const aggregateMonths=new Set<string>();
+    legacyAggregates.forEach((r:any)=>{
+      const p=r.payload||{};
+      const month=String(p.month||"");
+      const revenue=Number(p.total||0);
+      if(/^\d{4}-(0[1-9]|1[0-2])$/.test(month)&&Number.isFinite(revenue)&&revenue>=0){
+        aggregateMonths.add(month);
+        const row=monthlyMap.get(month)||{month,revenue:0,sales:0};
+        row.revenue=money(revenue);
+        row.sales=0;
+        monthlyMap.set(month,row);
+      }
+    });
     legacySales.forEach((r:any)=>{
       const p=r.payload||{}; if(p.cancelada) return;
+      const dateValue=Number(p.data);
+      const d=new Date(dateValue);
+      const month=Number.isNaN(d.getTime())?"":d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");
+      if(aggregateMonths.has(month)) return;
       const revenue=Object.values((p.valoresIDs||{}) as Record<string,unknown>).reduce((a:number,v)=>a+Number(v||0),0);
-      if(revenue>0)addSale(Number(p.data),revenue);
+      if(revenue>0)addSale(dateValue,revenue);
     });
-    sales.forEach((s:any)=>addSale(s.createdAt,money(s.total)));
-    const now=new Date();
+    sales.forEach((s:any)=>{
+      const d=new Date(s.createdAt);
+      const month=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");
+      if(!aggregateMonths.has(month))addSale(s.createdAt,money(s.total));
+    });
+    // During the additive tenant rollout organizationId is nullable on legacy rows.
+    // Avoid Prisma nested relation joins on nullable composite tenant keys (NULL = NULL is not true).
+    const saleIds=sales.map((sale:any)=>sale.id);
+    const salePayments=saleIds.length?await db.payment.findMany({where:{saleId:{in:saleIds}},orderBy:{paidAt:"asc"}}):[];
+    const methodIds=[...new Set(salePayments.map((payment:any)=>payment.methodId).filter(Boolean))];
+    const paymentMethods=methodIds.length?await db.paymentMethod.findMany({where:{id:{in:methodIds}},select:{id:true,name:true}}):[];
+    const methodNames=new Map(paymentMethods.map((method:any)=>[method.id,method.name]));
+    const paymentsBySale=new Map<string,any[]>();
+    for(const payment of salePayments){const list=paymentsBySale.get(payment.saleId)||[];list.push({...payment,method:{name:methodNames.get(payment.methodId)||""}});paymentsBySale.set(payment.saleId,list);}
+    const salesWithPayments=sales.map((sale:any)=>({...sale,payments:paymentsBySale.get(sale.id)||[]}));
     const closedMonths:number[]=[];
     for(let i=1;i<=6;i++){const d=new Date(now.getFullYear(),now.getMonth()-i,1);const key=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");closedMonths.push(monthlyMap.get(key)?.revenue||0)}
     const average6=closedMonths.reduce((a,b)=>a+b,0)/6;
@@ -109,21 +152,28 @@ export async function GET(){
       regime:fiscalConfig?.taxRegime||"SIMEI"
     };
     const today=new Date(); today.setHours(0,0,0,0);
-    const received=sales.flatMap(s=>s.payments).filter(p=>!p.reversedAt).reduce((a,p)=>a+money(p.amount),0);
+    const received=salePayments.filter((p:any)=>!p.reversedAt).reduce((a:number,p:any)=>a+money(p.amount),0);
     const receivable=accounts.filter(a=>a.type==="RECEBER"&&a.status!=="PAGO"&&a.status!=="CANCELADO"&&!a.writtenOffAt).reduce((a,x)=>a+Math.max(0,money(x.amount)-money(x.paidAmount)),0);
     const payable=accounts.filter(a=>a.type==="PAGAR"&&a.status!=="PAGO"&&a.status!=="CANCELADO").reduce((a,x)=>a+Math.max(0,money(x.amount)-money(x.paidAmount)),0);
     const writtenOff=accounts.filter(a=>a.type==="RECEBER"&&a.writtenOffAt).reduce((a,x)=>a+Math.max(0,money(x.amount)-money(x.paidAmount)),0);
     const dueToday=accounts.filter(a=>a.dueDate<=today&&a.status!=="PAGO"&&a.status!=="CANCELADO"&&!a.writtenOffAt);
-    const todayReceived=sales.filter(s=>s.createdAt>=today).flatMap(s=>s.payments).filter(p=>!p.reversedAt).reduce((a,p)=>a+money(p.amount),0);
+    const todaySaleIds=new Set(sales.filter((s:any)=>s.createdAt>=today).map((s:any)=>s.id));
+    const todayReceived=salePayments.filter((p:any)=>todaySaleIds.has(p.saleId)&&!p.reversedAt).reduce((a:number,p:any)=>a+money(p.amount),0);
     const cashMovements=openCash?.movements||[];
     const cashIn=money(openCash?.openingCash)+cashMovements.filter(m=>["ENTRADA","REFORCO"].includes(m.kind)).reduce((a,m)=>a+money(m.amount),0);
     const cashOut=cashMovements.filter(m=>["SAIDA","SANGRIA"].includes(m.kind)).reduce((a,m)=>a+money(m.amount),0);
-    return NextResponse.json({accounts,sales,methods,openCash,payroll:{settings,payrollRecords,recommendation:payrollRecommendation,taxRules:(settings as any).taxRules||DEFAULT_TAX_RULES},summary:{receivable,payable,writtenOff,received,todayReceived,dueToday:dueToday.length,cashBalance:cashIn-cashOut,ticket:sales.length?sales.reduce((a,s)=>a+money(s.total),0)/sales.length:0}});
+    const historicalBillingRows=legacyAggregates.map((r:any)=>{
+      const p=r.payload||{};
+      return {month:String(p.month||r.legacyId||""),total:Math.round(Number(p.total||0)*100)/100};
+    }).filter((r:any)=>/^\d{4}-(0[1-9]|1[0-2])$/.test(r.month)).sort((a:any,b:any)=>a.month.localeCompare(b.month));
+    const historicalBilling={months:historicalBillingRows,total:Math.round(historicalBillingRows.reduce((sum:number,r:any)=>sum+r.total,0)*100)/100,source:"BEEPSTART_AGREGADO"};
+    return NextResponse.json({accounts,sales:salesWithPayments,methods,openCash,historicalBilling,payroll:{settings,payrollRecords,recommendation:payrollRecommendation,taxRules:(settings as any).taxRules||DEFAULT_TAX_RULES},summary:{receivable,payable,writtenOff,received,todayReceived,dueToday:dueToday.length,cashBalance:cashIn-cashOut,ticket:sales.length?sales.reduce((a,s)=>a+money(s.total),0)/sales.length:0}});
   }catch(error){return NextResponse.json({error:"Não foi possível carregar o centro financeiro",detail:String(error)},{status:500})}
 }
 
 export async function POST(req:Request){
   try{
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "financeiro");
     const b=await req.json();
     if(b.action==="UPDATE_PAYROLL_SETTINGS"){
       const existing=await db.payrollSettings.findFirst({orderBy:{updatedAt:"desc"}});
@@ -186,13 +236,21 @@ export async function POST(req:Request){
     }
     if(b.action==="CREATE_ACCOUNT"){
       const type=b.type==="PAGAR"?"PAGAR":"RECEBER";
+      const validClassifications=new Set(["MERCADORIA_REVENDA","DESPESA_OPERACIONAL","IMPOSTO_TAXA","PROLABORE_RETIRADA","OUTRA_OBRIGACAO"]);
+      const classification=String(b.classification||"OUTRA_OBRIGACAO");
+      if(!validClassifications.has(classification)) throw new Error("Classificação financeira inválida");
+      if(type==="RECEBER"&&classification!=="OUTRA_OBRIGACAO") throw new Error("Classificação de despesa só pode ser usada em contas a pagar");
       if(!b.description||!b.dueDate||!Number.isFinite(Number(b.amount))||Number(b.amount)<=0) throw new Error("Descrição, vencimento e valor são obrigatórios");
       const dueDate=new Date(b.dueDate);if(Number.isNaN(dueDate.getTime()))throw new Error("Data de vencimento inválida");
       const supplierId=b.supplierId?String(b.supplierId):undefined;
       if(type==="RECEBER"&&supplierId)throw new Error("Conta a receber não pode estar vinculada a fornecedor");
       if(type==="PAGAR"&&String(b.description).startsWith("Fornecedores")&&!supplierId)throw new Error("Selecione o fornecedor para este lançamento.");
       if(supplierId){const supplier=await db.supplier.findUnique({where:{id:supplierId,active:true}});if(!supplier)throw new Error("Fornecedor não encontrado ou inativo");}
-      const account=await db.account.create({data:{type,description:String(b.description).trim(),customerId:b.customerId||undefined,supplierId,dueDate,amount:Number(b.amount),notes:b.notes?String(b.notes).trim():undefined}});
+      const account=await db.$transaction(async tx=>{
+        const created=await tx.account.create({data:{type,classification:type==="PAGAR"?classification:"OUTRA_OBRIGACAO",description:String(b.description).trim(),customerId:b.customerId||undefined,supplierId,dueDate,amount:Number(b.amount),notes:b.notes?String(b.notes).trim():undefined}});
+        if(type==="PAGAR") await tx.accountingEvent.create({data:{eventType:"SUPPLIER_EXPENSE_RECOGNIZED_"+classification,sourceType:"SUPPLIER",sourceId:created.id,idempotencyKey:"ACCOUNT_PAYABLE_CREATED:"+created.id,payload:{amount:Number(b.amount),entryDate:dueDate.toISOString(),description:String(b.description).trim(),classification,supplierId:supplierId||null,accountId:created.id}}});
+        return created;
+      });
       return NextResponse.json(account,{status:201});
     }
     if(b.action==="EDIT_ACCOUNT"){
@@ -202,7 +260,7 @@ export async function POST(req:Request){
       const amount=Number(b.amount);if(!Number.isFinite(amount)||amount<=0)throw new Error("Valor inválido");
       const dueDate=new Date(String(b.dueDate||""));if(Number.isNaN(dueDate.getTime()))throw new Error("Vencimento inválido");
       if(amount+0.001<Number(existing.paidAmount))throw new Error("O valor não pode ficar abaixo do total já liquidado");
-      const type=b.type==="PAGAR"?"PAGAR":"RECEBER";const supplierId=b.supplierId?String(b.supplierId):undefined;
+      const type=b.type==="PAGAR"?"PAGAR":"RECEBER";const supplierId=b.supplierId?String(b.supplierId):undefined;const validClassifications=new Set(["MERCADORIA_REVENDA","DESPESA_OPERACIONAL","IMPOSTO_TAXA","PROLABORE_RETIRADA","OUTRA_OBRIGACAO"]);const classification=String(b.classification||existing.classification||"OUTRA_OBRIGACAO");if(!validClassifications.has(classification))throw new Error("Classificação financeira inválida");if(type==="RECEBER"&&classification!=="OUTRA_OBRIGACAO")throw new Error("Classificação de despesa só pode ser usada em contas a pagar");
       if(existing.settlements.length&&(type!==existing.type||String(supplierId||"")!==String(existing.supplierId||"")||String(b.customerId||"")!==String(existing.customerId||"")))throw new Error("Não é permitido trocar tipo, fornecedor ou cliente após existir liquidação");
       if(existing.saleId&&type!=="RECEBER")throw new Error("Título vinculado a venda não pode mudar de tipo");
       if(type==="RECEBER"&&supplierId)throw new Error("Conta a receber não pode estar vinculada a fornecedor");
@@ -210,7 +268,19 @@ export async function POST(req:Request){
       if(supplierId){const supplier=await db.supplier.findUnique({where:{id:supplierId,active:true}});if(!supplier)throw new Error("Fornecedor não encontrado ou inativo");}
       const customerId=b.customerId?String(b.customerId):undefined;if(customerId){const customer=await db.customer.findUnique({where:{id:customerId,active:true}});if(!customer)throw new Error("Cliente não encontrado ou inativo");}
       const status=Number(existing.paidAmount)>0?(Number(existing.paidAmount)+0.001>=amount?"PAGO":"PARCIAL"):"PENDENTE";
-      const updated=await db.account.update({where:{id:accountId},data:{type,description:String(b.description).trim(),supplierId,customerId,dueDate,amount,notes:b.notes?String(b.notes).trim():null,status}});return NextResponse.json(updated);
+      const updated=await db.account.update({where:{id:accountId},data:{type,classification:type==="PAGAR"?classification:"OUTRA_OBRIGACAO",description:String(b.description).trim(),supplierId,customerId,dueDate,amount,notes:b.notes?String(b.notes).trim():null,status}});return NextResponse.json(updated);
+    }
+    if(b.action==="CANCEL_LINKED_RECEIVABLE"){
+      const accountId=String(b.accountId||"");
+      const reason=String(b.reason||"Título duplicado de venda já recebida").trim();
+      if(!accountId) throw new Error("Título não informado");
+      const existing=await db.account.findUnique({where:{id:accountId},include:{settlements:true}});
+      if(!existing) throw new Error("Título não encontrado");
+      if(existing.type!=="RECEBER"||!existing.saleId) throw new Error("Ação permitida somente para conta a receber vinculada a uma venda");
+      if(existing.status==="PAGO"||existing.status==="CANCELADO"||existing.writtenOffAt) throw new Error("Título já pago, cancelado ou baixado como perda");
+      if(Number(existing.paidAmount)>0||existing.settlements.length>0) throw new Error("Título possui histórico de liquidações; não pode ser cancelado por esta ação");
+      const updated=await db.account.update({where:{id:accountId},data:{status:"CANCELADO",notes:[existing.notes, "Cancelado em "+new Date().toISOString()+" — "+reason].filter(Boolean).join("\\n")}});
+      return NextResponse.json({ok:true,account:updated});
     }
     if(b.action==="DELETE_ACCOUNT"){
       const accountId=String(b.accountId||"");if(!accountId)throw new Error("Título não informado");
@@ -241,10 +311,11 @@ export async function POST(req:Request){
           if(!sale||sale.canceled) throw new Error("Venda vinculada não encontrada ou cancelada");
 
           const methodName=String(b.method||"").trim();
+          const methodNames=[...new Set([methodName,methodName.toLowerCase(),methodName.toUpperCase()])].filter(Boolean);
           const method=b.methodId
             ? await tx.paymentMethod.findUnique({where:{id:String(b.methodId)}})
-            : methodName
-              ? await tx.paymentMethod.findFirst({where:{active:true,name:{equals:methodName,mode:"insensitive"}}})
+            : methodNames.length
+              ? await tx.paymentMethod.findFirst({where:{active:true,name:{in:methodNames}}})
               : null;
           if(!method||!method.active) throw new Error("Meio de recebimento inválido para a parcela");
 
@@ -281,9 +352,40 @@ export async function POST(req:Request){
               amount,
               method:method.name,
               methodId:method.id,
+              cardMachineId:isCard?cardMachineId:undefined,
+              cardInstallments:isCard?cardInstallments:undefined,
+              cardFeeRate:isCard?cardFeeRate:undefined,
+              cardFeeAmount:isCard?cardFeeAmount:undefined,
+              cardNetAmount:isCard?cardNetAmount:undefined,
               reference:b.reference||undefined,
               notes:b.notes||undefined,
               payment:{connect:{id:payment.id}}
+            }
+          });
+
+          // A quitação de parcela vinculada a uma venda também precisa alimentar a fila contábil.
+          // O evento fica pendente e só será contabilizado após ativação explícita do mapeamento.
+          await tx.accountingEvent.create({
+            data:{
+              eventType:"PAYMENT_RECEIVED",
+              sourceType:"PAYMENT",
+              sourceId:payment.id,
+              idempotencyKey:"PAYMENT_RECEIVED:"+payment.id,
+              payload:{
+                amount,
+                entryDate:new Date().toISOString(),
+                description:"Recebimento de parcela da venda #"+sale.number,
+                paymentMethodId:method.id,
+                paymentMethodName:method.name,
+                isCash:method.isCash,
+                cardMachineId:isCard?cardMachineId:null,
+                cardFeeAmount:isCard?cardFeeAmount:0,
+                cardNetAmount:isCard?cardNetAmount:amount,
+                reference:b.reference||null,
+                accountId:account.id,
+                settlementId:settlement.id,
+                saleId:sale.id
+              }
             }
           });
           const paidAmount=Number(account.paidAmount)+amount;
@@ -291,11 +393,20 @@ export async function POST(req:Request){
           return {settlement,account:updated,payment,movement};
         }
 
+        const methodName=String(b.method||"").trim();
+        const methodNames=[...new Set([methodName,methodName.toLowerCase(),methodName.toUpperCase()])].filter(Boolean);
+        const method=b.methodId
+          ? await tx.paymentMethod.findUnique({where:{id:String(b.methodId)}})
+          : methodNames.length
+            ? await tx.paymentMethod.findFirst({where:{active:true,name:{in:methodNames}}})
+            : null;
+        if(!method||!method.active) throw new Error("Selecione uma forma de pagamento cadastrada e ativa para quitar a conta.");
         const settlement=await tx.accountSettlement.create({
-          data:{accountId,amount,method:b.method||undefined,methodId:b.methodId||undefined,cardMachineId:isCard?cardMachineId:undefined,cardInstallments:isCard?cardInstallments:undefined,cardFeeRate:isCard?cardFeeRate:undefined,cardFeeAmount:isCard?cardFeeAmount:undefined,cardNetAmount:isCard?cardNetAmount:undefined,reference:b.reference||undefined,notes:b.notes||undefined}
+          data:{accountId,amount,method:method.name,methodId:method.id,cardMachineId:isCard?cardMachineId:undefined,cardInstallments:isCard?cardInstallments:undefined,cardFeeRate:isCard?cardFeeRate:undefined,cardFeeAmount:isCard?cardFeeAmount:undefined,cardNetAmount:isCard?cardNetAmount:undefined,reference:b.reference||undefined,notes:b.notes||undefined}
         });
         const paidAmount=Number(account.paidAmount)+amount;
         const updated=await tx.account.update({where:{id:accountId},data:{paidAmount,status:paidAmount+0.001>=Number(account.amount)?"PAGO":"PARCIAL"}});
+        if(account.type==="PAGAR") await tx.accountingEvent.create({data:{eventType:"SUPPLIER_PAYMENT_MADE",sourceType:"AccountSettlement",sourceId:settlement.id,idempotencyKey:"SUPPLIER_PAYMENT_SETTLEMENT:"+settlement.id,payload:{amount,entryDate:settlement.paidAt.toISOString(),description:"Pagamento: "+account.description,accountId:account.id,settlementId:settlement.id,supplierId:account.supplierId,classification:account.classification||"OUTRA_OBRIGACAO",paymentMethod:method.name,paymentMethodName:method.name,paymentMethodId:method.id,method:method.name,cardFeeAmount:cardFeeAmount||0,cardNetAmount:cardNetAmount??amount}}});
         return {settlement,account:updated};
       });
       return NextResponse.json(result);
@@ -325,5 +436,5 @@ export async function POST(req:Request){
       return NextResponse.json({session:updated,expected});
     }
     throw new Error("Ação financeira inválida");
-  }catch(error){return NextResponse.json({error:"Operação financeira não realizada",detail:String(error)},{status:400})}
+  }catch(error){return apiError(error,"Operação financeira não realizada.");}
 }
