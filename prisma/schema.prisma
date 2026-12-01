@@ -613,6 +613,9 @@ payments Payment[]
 accounts Account[]
 fiscalDocument FiscalDocument?
 issuedDocuments IssuedDocument[]
+frameAdaptationOrder FrameAdaptationOrder?
+@@unique([id, organizationId])
+@@unique([orderId, organizationId])
 }
 model SaleItem {
   organizationId String? // Nullable during the additive multi-tenant rollout.
@@ -927,6 +930,7 @@ model ServiceOrderSequence {
   id String @id
   nextNumber Int @default(1)
   updatedAt DateTime @updatedAt
+  @@unique([id, organizationId])
 }
 
 model DocumentSequence {
