@@ -1,5 +1,7 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRole} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 
 const num=(value:any)=>Number(value||0);
 const money=(value:number)=>Math.round(value*100)/100;
@@ -40,6 +42,7 @@ const stockQuantity=(product:any)=>{
 
 export async function GET(){
   try{
+    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
     const now=new Date();
     const today=startOfDay(now);
     const tomorrow=new Date(today);
@@ -800,9 +803,6 @@ export async function GET(){
       alertas:[...delinquencyAlerts,...alerts]
     });
   }catch(error){
-    return NextResponse.json(
-      {error:"Não foi possível gerar os indicadores gerenciais",detail:String(error)},
-      {status:500}
-    );
+    return apiError(error,"Não foi possível gerar os indicadores gerenciais.");
   }
 }
