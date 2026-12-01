@@ -63,6 +63,7 @@ assert(middleware.includes("effectivePermissionFromToken"), "middleware does not
 assert(middleware.includes('response.headers.set("X-Content-Type-Options", "nosniff")'), "middleware security headers are missing");
 
 const protectedRouteFiles = [
+  "src/app/api/card-machines/route.ts",
   "src/app/api/cash/close/route.ts",
   "src/app/api/cash/movement/route.ts",
   "src/app/api/cash/session/route.ts",
