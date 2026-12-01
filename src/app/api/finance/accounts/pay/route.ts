@@ -1,11 +1,15 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRole, requirePermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 import {Prisma} from "@prisma/client";
 import {writeAudit} from "@/lib/audit";
 import {enqueueAccountingEvent} from "@/lib/accounting-events";
 
 export async function POST(req:Request){
   try{
+    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
+    await requirePermission("financeiro");
     const b=await req.json();
     if(!b.accountId) throw new Error("accountId é obrigatório");
     const amount=Number(b.amount);
@@ -86,6 +90,6 @@ export async function POST(req:Request){
 
     return NextResponse.json(result,{status:201});
   }catch(error){
-    return NextResponse.json({error:"Não foi possível registrar a quitação",detail:String(error)},{status:400});
+    return apiError(error,"Não foi possível registrar a quitação.");
   }
 }
