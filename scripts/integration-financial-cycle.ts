@@ -23,6 +23,48 @@ async function main() {
 
   await api("/api/health");
 
+  const privateApiChecks: Array<[string, string]> = [
+    ["GET", "/api/sales"],
+    ["POST", "/api/sales"],
+    ["GET", "/api/orders"],
+    ["POST", "/api/orders"],
+    ["GET", "/api/finance/accounts"],
+    ["POST", "/api/finance/accounts"],
+    ["POST", "/api/finance/accounts/pay"],
+    ["GET", "/api/financeiro"],
+    ["POST", "/api/financeiro"],
+    ["GET", "/api/stock"],
+    ["GET", "/api/dashboard"],
+    ["GET", "/api/dashboard/economic-health"],
+    ["GET", "/api/gestao/indicadores"],
+    ["GET", "/api/relatorios"],
+    ["GET", "/api/cash/session"],
+    ["POST", "/api/cash/session"],
+    ["GET", "/api/cash/summary"],
+    ["POST", "/api/cash/close"],
+    ["POST", "/api/cash/movement"],
+    ["GET", "/api/payment-methods"],
+    ["POST", "/api/payment-methods"],
+    ["PATCH", "/api/payment-methods/unauthenticated-test"],
+    ["GET", "/api/pix-keys"],
+    ["POST", "/api/pix-keys"],
+    ["DELETE", "/api/pix-keys?id=unauthenticated-test"],
+    ["PATCH", "/api/orders/unauthenticated-test/status"],
+    ["POST", "/api/stock/adjustment"],
+    ["POST", "/api/stock/entry"],
+    ["POST", "/api/stock/exit"],
+    ["POST", "/api/stock/devolution"],
+    ["POST", "/api/stock/inventory"],
+  ];
+  for (const [method, path] of privateApiChecks) {
+    const response = await fetch(base + path, {
+      method,
+      headers: method === "GET" ? undefined : { "content-type": "application/json" },
+      body: method === "GET" ? undefined : "{}",
+    });
+    assert(response.status === 401, `${method} ${path} must return HTTP 401 without a session; received ${response.status}`);
+  }
+
   const suffix = Date.now().toString();
   const user = await db.user.create({
     data: { name: "CI Financial Test", email: `ci-${suffix}@mb-optica.local`, role: "ADMIN", active: true }
