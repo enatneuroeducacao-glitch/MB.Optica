@@ -87,6 +87,13 @@ async function main() {
     data: { name: "CI Financial Test", email: `ci-${suffix}@mb-optica.local`, role: "ADMIN", active: true }
   });
 
+  // The integration suite exercises finance and cash APIs. Give the isolated
+  // CI database an active Professional entitlement so the test reaches the
+  // business rules instead of being rejected by the trial plan's module gate.
+  await db.subscription.create({
+    data: { plan: "PROFISSIONAL", status: "ATIVA" }
+  });
+
   const token = await new SignJWT({
     userId: user.id,
     role: user.role,
