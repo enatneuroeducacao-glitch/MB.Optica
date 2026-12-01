@@ -170,6 +170,7 @@ export async function GET(){
 export async function POST(req:Request){
   try{
     await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
+    await requirePermission("financeiro");
     const b=await req.json();
     if(b.action==="UPDATE_PAYROLL_SETTINGS"){
       const existing=await db.payrollSettings.findFirst({orderBy:{updatedAt:"desc"}});
