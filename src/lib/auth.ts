@@ -78,7 +78,7 @@ export async function requirePermission(permission: string) {
 
 export async function requireRoleAndPermission(roles: string[], permission: string) {
   const user = await requireRole(roles);
-  if (user.permissions?.[permission] === false) throw new Error("FORBIDDEN");
+  if (!hasPermission(user.role, user.permissions, permission)) throw new Error("FORBIDDEN");
   return user;
 }
 
@@ -93,7 +93,6 @@ export function safeEqual(a: string, b: string) {
 }
 
 export function permissionAllowed(permissions: unknown, key: string) {
-  if (!permissions || typeof permissions !== "object") return true;
-  const value = (permissions as Record<string,unknown>)[key];
-  return value !== false;
+  if (!permissions || typeof permissions !== "object" || Array.isArray(permissions)) return false;
+  return (permissions as Record<string, unknown>)[key] === true;
 }
