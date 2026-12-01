@@ -20,13 +20,13 @@ export const PAGE_PERMISSIONS: Record<string, string> = {
 
 export const PERMISSION_GROUPS = [
   ["dashboard"],["mensagens"],["agenda"],["clientes"],["receitas"],["orcamentos"],["pedidos"],
-  ["laboratorio"],["produtos"],["estoque"],["fornecedores"],["vendas"],["financeiro"],["relatorios"],
-  ["configuracoes"],["usuarios"],["auditoria"],["migracao"],["contabilidade"],["armacoesTerceiros"],
+  ["laboratorio"],["armacoesTerceiros"],["produtos"],["estoque"],["fornecedores"],["vendas"],["financeiro"],["contabilidade"],["relatorios"],
+  ["configuracoes"],["usuarios"],["auditoria"],["migracao"],
 ].flat();
 
 export const ROLE_DEFAULT_PERMISSIONS: Record<string, string[]> = {
   ADMIN: [...PERMISSION_GROUPS],
-  GERENTE: ["dashboard","mensagens","agenda","clientes","receitas","orcamentos","pedidos","laboratorio","produtos","estoque","fornecedores","vendas","financeiro","relatorios","configuracoes","usuarios","auditoria","armacoesTerceiros"],
+  GERENTE: ["dashboard","mensagens","agenda","clientes","receitas","orcamentos","pedidos","laboratorio","armacoesTerceiros","produtos","estoque","fornecedores","vendas","financeiro","relatorios","configuracoes","usuarios","auditoria"],
   VENDEDOR: ["dashboard","mensagens","agenda","clientes","receitas","orcamentos","pedidos","vendas","produtos","armacoesTerceiros"],
   FINANCEIRO: ["dashboard","mensagens","vendas","financeiro","relatorios"],
   LABORATORIO: ["dashboard","mensagens","pedidos","laboratorio","produtos","estoque","armacoesTerceiros"],
@@ -34,6 +34,17 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<string, string[]> = {
 
 export const API_PERMISSIONS: Record<string, string> = {
   "/api/appointments":"agenda",
+  "/api/agenda/birthdays":"agenda",
+  "/api/assinatura":"configuracoes",
+  "/api/card-machines":"financeiro",
+  "/api/contabilidade":"contabilidade",
+  "/api/fiscal/produtos/lote":"produtos",
+  "/api/frame-adaptation-orders":"pedidos",
+  "/api/reports":"relatorios",
+  "/api/site/collections":"produtos",
+  "/api/site/products":"produtos",
+  "/api/site-sync":"configuracoes",
+  "/api/third-party-frames":"armacoesTerceiros",
   "/api/messages":"mensagens",
   "/api/messages/send":"mensagens",
   "/api/audit":"auditoria",
@@ -81,10 +92,10 @@ export const API_PUBLIC_AUTHENTICATED = new Set(["/api/health","/api/auth/me","/
 
 export const ROLE_API_PREFIXES: Record<string, string[]> = {
   ADMIN:["*"],
-  GERENTE:["/api/auth/me","/api/messages","/api/messages/send","/api/dashboard","/api/agenda/birthdays","/api/card-machines","/api/frame-adaptation-orders","/api/fiscal/produtos/lote","/api/reports/monthly-target","/api/site/products","/api/site-sync/status","/api/third-party-frames","/api/appointments","/api/customers","/api/prescriptions","/api/products","/api/categories","/api/suppliers","/api/orders","/api/payment-methods","/api/payments","/api/pix-keys","/api/finance","/api/financeiro","/api/cash","/api/stock","/api/sales","/api/quotes","/api/relatorios","/api/gestao/indicadores","/api/audit","/api/users","/api/settings","/api/service-orders","/api/migration","/api/fiscal/configuracao","/api/fiscal/certificado/verificar","/api/fiscal/produtos/diagnostico","/api/fiscal/validacao/venda","/api/fiscal/homologacao"],
-  VENDEDOR:["/api/auth/me","/api/messages","/api/messages/send","/api/dashboard","/api/agenda/birthdays","/api/card-machines","/api/frame-adaptation-orders","/api/third-party-frames","/api/appointments","/api/customers","/api/prescriptions","/api/products","/api/categories","/api/orders","/api/payment-methods","/api/payments","/api/pix-keys","/api/sales","/api/quotes"],
-  FINANCEIRO:["/api/auth/me","/api/messages","/api/messages/send","/api/dashboard","/api/card-machines","/api/payment-methods","/api/payments","/api/pix-keys","/api/finance","/api/financeiro","/api/cash","/api/sales","/api/gestao/indicadores"],
-  LABORATORIO:["/api/auth/me","/api/messages","/api/messages/send","/api/dashboard","/api/frame-adaptation-orders","/api/third-party-frames","/api/customers","/api/prescriptions","/api/products","/api/categories","/api/orders","/api/stock"],
+  GERENTE:["/api/auth/me","/api/messages","/api/messages/send","/api/dashboard","/api/appointments","/api/agenda/birthdays","/api/customers","/api/prescriptions","/api/products","/api/categories","/api/suppliers","/api/orders","/api/frame-adaptation-orders","/api/third-party-frames","/api/payment-methods","/api/card-machines","/api/payments","/api/pix-keys","/api/finance","/api/financeiro","/api/cash","/api/stock","/api/sales","/api/quotes","/api/relatorios","/api/reports","/api/gestao/indicadores","/api/site/collections","/api/site/products","/api/site-sync","/api/fiscal/produtos/lote","/api/audit","/api/users","/api/settings","/api/service-orders","/api/migration","/api/fiscal/configuracao","/api/fiscal/certificado/verificar","/api/fiscal/produtos/diagnostico","/api/fiscal/validacao/venda","/api/fiscal/homologacao"],
+  VENDEDOR:["/api/auth/me","/api/messages","/api/messages/send","/api/dashboard","/api/appointments","/api/agenda/birthdays","/api/customers","/api/prescriptions","/api/products","/api/categories","/api/orders","/api/third-party-frames","/api/payment-methods","/api/payments","/api/pix-keys","/api/sales","/api/quotes"],
+  FINANCEIRO:["/api/auth/me","/api/messages","/api/messages/send","/api/dashboard","/api/payment-methods","/api/payments","/api/pix-keys","/api/finance","/api/financeiro","/api/cash","/api/sales","/api/gestao/indicadores"],
+  LABORATORIO:["/api/auth/me","/api/messages","/api/messages/send","/api/dashboard","/api/customers","/api/prescriptions","/api/products","/api/categories","/api/orders","/api/frame-adaptation-orders","/api/third-party-frames","/api/stock"],
 };
 
 export const WRITE_ROLES: Array<[string,string[]]> = [
@@ -99,10 +110,15 @@ export const WRITE_ROLES: Array<[string,string[]]> = [
   ["/api/cash",["ADMIN","GERENTE","FINANCEIRO"]],[ "/api/stock",["ADMIN","GERENTE","LABORATORIO"]],
   ["/api/migration",["ADMIN"]],[ "/api/fiscal/homologacao",["ADMIN","GERENTE"]],
   ["/api/messages/send",["ADMIN","GERENTE","VENDEDOR","FINANCEIRO","LABORATORIO"]],
+  ["/api/agenda/birthdays",["ADMIN","GERENTE","VENDEDOR"]],
+  ["/api/assinatura",["ADMIN"]],
   ["/api/card-machines",["ADMIN","GERENTE"]],
-  ["/api/frame-adaptation-orders",["ADMIN","GERENTE","VENDEDOR","LABORATORIO"]],
+  ["/api/contabilidade",["ADMIN"]],
   ["/api/fiscal/produtos/lote",["ADMIN","GERENTE"]],
+  ["/api/frame-adaptation-orders",["ADMIN","GERENTE","LABORATORIO"]],
+  ["/api/site/collections",["ADMIN","GERENTE"]],
   ["/api/site/products",["ADMIN","GERENTE"]],
+  ["/api/site-sync",["ADMIN","GERENTE"]],
   ["/api/third-party-frames",["ADMIN","GERENTE","VENDEDOR","LABORATORIO"]],
 ];
 
