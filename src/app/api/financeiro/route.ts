@@ -5,6 +5,8 @@ import {requireRoleAndPermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
 import {businessMonthKey} from "@/lib/business-time";
 
+class SettlementIdempotencyConflictError extends Error {}
+
 const money=(v:any)=>Number(v||0);
 const DEFAULT_SALARY_RULES=[
   {maxRevenue:8000,salary:1500,label:"Base de recuperação"},
@@ -323,7 +325,7 @@ export async function POST(req:Request){
             && String(previous.cardMachineId||"")===String(cardMachineId||"")
             && Number(previous.cardInstallments||0)===Number(isCard?cardInstallments:0)
             && Math.abs(Number(previous.cardFeeRate||0)-Number(isCard?cardFeeRate:0))<0.001;
-          if(!same) throw new Error("Esta chave de liquidação já foi usada com dados diferentes. Reenvie a operação com uma nova tentativa.");
+          if(!same) throw new SettlementIdempotencyConflictError("Esta chave de liquidação já foi usada com dados diferentes. Reenvie a operação com uma nova tentativa.");
           const account=await tx.account.findUnique({where:{id:accountId}});
           return {settlement:previous,account,payment:null,movement:null,alreadyProcessed:true};
         }
@@ -490,6 +492,7 @@ export async function POST(req:Request){
     }
     throw new Error("Ação financeira inválida");
   }catch(error){
+    if(error instanceof SettlementIdempotencyConflictError) return NextResponse.json({error:error.message},{status:409});
     if(error instanceof Prisma.PrismaClientKnownRequestError && error.code==="P2002" && requestedIdempotencyKey){
       try{
         const existing=await db.accountSettlement.findUnique({where:{idempotencyKey:requestedIdempotencyKey}});
