@@ -15,7 +15,7 @@ export async function GET(){
     const storeSettings=await db.storeSettings.findFirst({where:{active:true},select:{shiftStartTime:true,shiftEndTime:true,timeTrackingEnabled:true,timezone:true}});
     const [customers,products,orders,sales,accounts,settlements,cashSessions,stockMovements,quotes,prescriptions,appointments,auditLogs,fiscalDocuments,users,suppliers]=await Promise.all([
       db.customer.findMany({select:{id:true,name:true,cpfCnpj:true,phone:true,active:true,createdAt:true}}),
-      db.product.findMany({include:{category:{select:{name:true}},supplier:{select:{name:true}},movements:true}}),
+      db.product.findMany({include:{category:{select:{name:true}},supplier:{select:{name:true}},lots:{where:{archived:false},select:{quantity:true}}}}),
       db.opticalOrder.findMany({include:{customer:{select:{name:true}},seller:{select:{name:true}},items:true,events:true},orderBy:{createdAt:"desc"},take:1000}),
       db.sale.findMany({include:{customer:{select:{name:true}},seller:{select:{name:true}},items:{include:{product:{select:{code:true,description:true}}}},payments:{include:{method:{select:{name:true}}}},accounts:true,fiscalDocument:true},orderBy:{createdAt:"desc"},take:1000}),
       db.account.findMany({include:{customer:{select:{name:true}},supplier:{select:{name:true}},sale:{select:{number:true}}}}),
@@ -48,7 +48,8 @@ export async function GET(){
     const cashBalance=cashSessionsOpen.reduce((total:number,c:any)=>total+n(c.openingCash)+c.movements.filter((m:any)=>["ENTRADA","REFORCO"].includes(m.kind)).reduce((a:number,m:any)=>a+n(m.amount),0)-c.movements.filter((m:any)=>["SAIDA","SANGRIA"].includes(m.kind)).reduce((a:number,m:any)=>a+n(m.amount),0),0);
 
     const stock=products.map((p:any)=>{
-      const quantity=p.movements.reduce((a:number,m:any)=>a+([ "ENTRADA","AJUSTE","DEVOLUCAO" ].includes(m.type)?n(m.quantity):-n(m.quantity)),0);
+      // Mantém o relatório alinhado à tela de estoque: lotes não arquivados são a fonte do saldo atual.
+      const quantity=p.lots.reduce((a:number,l:any)=>a+n(l.quantity),0);
       return {id:p.id,code:p.code,description:p.description,category:p.category?.name||"",brand:p.brand||"",quantity,minimum:n(p.minimumStock),cost:n(p.cost),salePrice:n(p.salePrice)};
     });
     const lowStock=stock.filter((p:any)=>p.quantity<=p.minimum);
