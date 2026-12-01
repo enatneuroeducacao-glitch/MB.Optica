@@ -24,6 +24,7 @@ export async function GET(req:Request){
     const url=new URL(req.url);
     const includeArchived=url.searchParams.get("includeArchived")==="1";
     const q=(url.searchParams.get("q")||"").trim();
+    const searchTerms=q.length>=2?[...new Set([q,q.toLowerCase(),q.toUpperCase()])]:[];
     const tenant=await requireTenantRole(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO","LABORATORIO"],url.searchParams.get("organizationId"));
     const data=await db.customer.findMany({
       where:{
