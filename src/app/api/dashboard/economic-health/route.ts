@@ -1,6 +1,6 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
-import {requireRole, requirePermission} from "@/lib/auth";
+import {requireRoleAndPermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
 
 const num=(v:any)=>Number(v||0);
@@ -8,8 +8,7 @@ const money=(v:number)=>Math.round(v*100)/100;
 
 export async function GET(){
   try{
-    await requireRole(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO","LABORATORIO"]);
-    await requirePermission("dashboard");
+    await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO","LABORATORIO"], "dashboard");
     const today=new Date();
     const start=new Date(today); start.setHours(0,0,0,0);
     const tomorrow=new Date(start); tomorrow.setDate(tomorrow.getDate()+1);
