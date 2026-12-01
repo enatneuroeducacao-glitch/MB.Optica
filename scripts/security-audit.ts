@@ -1,3 +1,4 @@
+// Security audit coverage for authenticated API routes and page permission groups.
 import fs from "node:fs";
 import path from "node:path";
 import { effectivePermissions, hasPermission, API_PERMISSIONS, API_PUBLIC_AUTHENTICATED, PAGE_PERMISSIONS, PERMISSION_GROUPS } from "../src/lib/permissions";
