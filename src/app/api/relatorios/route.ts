@@ -87,7 +87,7 @@ export async function GET(){
         push("ATENÇÃO","CAIXA","Fechamento da sessão de caixa diverge do saldo calculado em "+formatMoney(Math.abs(difference))+". Revise as movimentações e a justificativa do fechamento.","CashSession",session.id);
       }
       session.movements.forEach((movement:any)=>{
-        if(movement.referenceId&&/^Pagamento da venda\\b/i.test(String(movement.description||""))&&!sales.some((sale:any)=>sale.id===movement.referenceId)){
+        if(movement.referenceId&&/^Pagamento da venda\b/i.test(String(movement.description||""))&&!sales.some((sale:any)=>sale.id===movement.referenceId)){
           push("CRÍTICO","CAIXA","Movimentação de caixa aponta para uma venda de origem inexistente: "+movement.description,"CashMovement",movement.id);
         }
       });
