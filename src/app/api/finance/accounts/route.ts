@@ -1,8 +1,12 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
 import {writeAudit} from "@/lib/audit";
+import {requireRole} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 
 export async function GET(){
+  try{
+    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
   const [methods,receivables,payables]=await Promise.all([
     db.paymentMethod.findMany({where:{active:true},orderBy:{name:"asc"}}),
     db.account.findMany({
@@ -23,11 +27,15 @@ export async function GET(){
     ...account,
     outstandingAmount:Math.max(0,Number(account.amount)-Number(account.paidAmount))
   }));
-  return NextResponse.json({methods,receivables:withBalance(receivables),payables:withBalance(payables)});
+    return NextResponse.json({methods,receivables:withBalance(receivables),payables:withBalance(payables)});
+  }catch(error){
+    return apiError(error,"Não foi possível carregar as contas financeiras.");
+  }
 }
 
 export async function POST(req:Request){
   try{
+    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
     const b=await req.json();
     if(!b.type||!["RECEBER","PAGAR"].includes(b.type)) throw new Error("Tipo de conta inválido");
     if(!b.description||!String(b.description).trim()) throw new Error("Descrição é obrigatória");
@@ -95,6 +103,6 @@ export async function POST(req:Request){
 
     return NextResponse.json(account,{status:201});
   }catch(error){
-    return NextResponse.json({error:"Não foi possível lançar a conta",detail:String(error)},{status:400});
+    return apiError(error,"Não foi possível lançar a conta.");
   }
 }
