@@ -13,6 +13,7 @@ export async function GET(){
   });
   return NextResponse.json(movements);
  }catch(error){
+  if(error instanceof Error && (error.message==="UNAUTHORIZED" || error.message==="FORBIDDEN")) return apiError(error,"Não foi possível carregar as movimentações.");
   return NextResponse.json({error:error instanceof Error?error.message:"Não foi possível carregar as movimentações."},{status:400});
  }
 }
