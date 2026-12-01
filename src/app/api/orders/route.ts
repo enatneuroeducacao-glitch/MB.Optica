@@ -27,6 +27,7 @@ export async function GET(){
 export async function POST(req:Request){
   try{
     const actor=await requireRole(["ADMIN","GERENTE","VENDEDOR","LABORATORIO"]);
+    await requirePermission("pedidos");
     const b=await req.json();
     if(!b.customerId) throw new Error("customerId é obrigatório");
 
