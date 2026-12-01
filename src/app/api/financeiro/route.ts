@@ -475,7 +475,10 @@ export async function POST(req:Request){
     if(error instanceof Prisma.PrismaClientKnownRequestError && error.code==="P2002" && requestedIdempotencyKey){
       try{
         const existing=await db.accountSettlement.findUnique({where:{idempotencyKey:requestedIdempotencyKey}});
-        if(existing) return NextResponse.json({settlement:existing,alreadyProcessed:true});
+        if(existing){
+          const body=await Promise.resolve(null);
+          return NextResponse.json({settlement:existing,alreadyProcessed:true});
+        }
       }catch(reconcileError){
         console.error(JSON.stringify({level:"error",event:"settlement_idempotency_reconciliation_failed",idempotencyKey:requestedIdempotencyKey,errorName:reconcileError instanceof Error?reconcileError.name:typeof reconcileError}));
       }
