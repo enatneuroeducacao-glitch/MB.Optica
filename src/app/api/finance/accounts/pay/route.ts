@@ -7,14 +7,24 @@ import {writeAudit} from "@/lib/audit";
 import {enqueueAccountingEvent} from "@/lib/accounting-events";
 
 export async function POST(req:Request){
+  let requestedIdempotencyKey="";
   try{
     await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "financeiro");
     const b=await req.json();
+    const idempotencyKey=String(b.idempotencyKey||"").trim();
+    requestedIdempotencyKey=idempotencyKey;
+    if(!idempotencyKey||idempotencyKey.length>128) throw new Error("Chave de segurança da quitação ausente.");
     if(!b.accountId) throw new Error("accountId é obrigatório");
     const amount=Number(b.amount);
     if(!Number.isFinite(amount)||amount<=0) throw new Error("Valor inválido");
 
     const result=await db.$transaction(async(tx)=>{
+      const previous=await tx.accountSettlement.findUnique({where:{idempotencyKey}});
+      if(previous){
+        if(previous.accountId!==String(b.accountId)||Math.abs(Number(previous.amount)-amount)>=0.001) throw new Error("Chave de idempotência já utilizada com dados diferentes.");
+        const account=await tx.account.findUnique({where:{id:previous.accountId}});
+        return {account,settlement:previous,movement:null,alreadyProcessed:true};
+      }
       const account=await tx.account.findUnique({where:{id:b.accountId}});
       if(!account) throw new Error("Conta não encontrada");
       if(account.status==="PAGO"||account.status==="CANCELADO") throw new Error("Conta não pode receber nova quitação");
@@ -37,6 +47,7 @@ export async function POST(req:Request){
 
       const settlement=await tx.accountSettlement.create({
         data:{
+          idempotencyKey,
           accountId:account.id,
           amount,
           method:b.method||methodRecord?.name||undefined,
@@ -89,6 +100,14 @@ export async function POST(req:Request){
 
     return NextResponse.json(result,{status:201});
   }catch(error){
+    if(error instanceof Prisma.PrismaClientKnownRequestError && error.code==="P2002" && requestedIdempotencyKey){
+      try{
+        const existing=await db.accountSettlement.findUnique({where:{idempotencyKey:requestedIdempotencyKey}});
+        if(existing) return NextResponse.json({settlement:existing,alreadyProcessed:true});
+      }catch(reconcileError){
+        console.error(JSON.stringify({level:"error",event:"account_payment_idempotency_reconciliation_failed",errorName:reconcileError instanceof Error?reconcileError.name:typeof reconcileError}));
+      }
+    }
     return apiError(error,"Não foi possível registrar a quitação.");
   }
 }
