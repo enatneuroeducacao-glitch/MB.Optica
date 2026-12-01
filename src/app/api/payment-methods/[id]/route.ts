@@ -1,6 +1,6 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
-import {requireRole, requirePermission} from "@/lib/auth";
+import {requireRoleAndPermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
 import {writeAudit} from "@/lib/audit";
 
@@ -17,8 +17,7 @@ const toBoolean=(value:unknown,defaultValue:boolean)=>{
 
 export async function PATCH(req:Request,{params}:{params:Promise<{id:string}>}){
   try{
-    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
-    await requirePermission("vendas");
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "vendas");
     const {id}=await params;
     const b=await req.json();
     const data:{
