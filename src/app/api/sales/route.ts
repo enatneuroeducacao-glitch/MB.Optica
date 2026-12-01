@@ -3,13 +3,14 @@ import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
 import {Prisma} from "@prisma/client";
 import {writeAudit} from "@/lib/audit";
-import {requireRole} from "@/lib/auth";
+import {requireRole, requirePermission} from "@/lib/auth";
 import {enqueueAccountingEvent} from "@/lib/accounting-events";
 import {apiError} from "@/lib/api-error";
 
 export async function POST(req:Request){
   try{
     const actor=await requireRole(["ADMIN","GERENTE","VENDEDOR"]);
+    await requirePermission("vendas");
     const b=await req.json();
     if(!b.customerId) throw new Error("customerId é obrigatório");
     if(!b.sellerId) throw new Error("sellerId é obrigatório");
