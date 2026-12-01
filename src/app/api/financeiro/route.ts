@@ -1,5 +1,7 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRole} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 
 const money=(v:any)=>Number(v||0);
 const DEFAULT_SALARY_RULES=[
@@ -64,6 +66,7 @@ const payrollDefaults=()=>({ownerName:"Moni Becker",ownerRole:"Proprietária / A
 
 export async function GET(){
   try{
+    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
     const now=new Date();
     const localParts=new Intl.DateTimeFormat("en-CA",{timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(now);
     const localPart=(type:string)=>Number(localParts.find(part=>part.type===type)?.value||0);
@@ -160,11 +163,12 @@ export async function GET(){
     }).filter((r:any)=>/^\d{4}-(0[1-9]|1[0-2])$/.test(r.month)).sort((a:any,b:any)=>a.month.localeCompare(b.month));
     const historicalBilling={months:historicalBillingRows,total:Math.round(historicalBillingRows.reduce((sum:number,r:any)=>sum+r.total,0)*100)/100,source:"BEEPSTART_AGREGADO"};
     return NextResponse.json({accounts,sales,methods,openCash,historicalBilling,payroll:{settings,payrollRecords,recommendation:payrollRecommendation,taxRules:(settings as any).taxRules||DEFAULT_TAX_RULES},summary:{receivable,payable,writtenOff,received,todayReceived,dueToday:dueToday.length,cashBalance:cashIn-cashOut,ticket:monthTicket,monthSalesCount,monthRevenue}});
-  }catch(error){return NextResponse.json({error:"Não foi possível carregar o centro financeiro",detail:String(error)},{status:500})}
+  }catch(error){return apiError(error,"Não foi possível carregar o centro financeiro.");}
 }
 
 export async function POST(req:Request){
   try{
+    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
     const b=await req.json();
     if(b.action==="UPDATE_PAYROLL_SETTINGS"){
       const existing=await db.payrollSettings.findFirst({orderBy:{updatedAt:"desc"}});
@@ -427,5 +431,5 @@ export async function POST(req:Request){
       return NextResponse.json({session:updated,expected});
     }
     throw new Error("Ação financeira inválida");
-  }catch(error){return NextResponse.json({error:"Operação financeira não realizada",detail:String(error)},{status:400})}
+  }catch(error){return apiError(error,"Operação financeira não realizada.");}
 }
