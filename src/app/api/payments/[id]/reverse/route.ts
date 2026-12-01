@@ -2,9 +2,12 @@ import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
 import {Prisma} from "@prisma/client";
 import {writeAudit} from "@/lib/audit";
+import {requireRole} from "@/lib/auth";
+import {enqueueAccountingEvent} from "@/lib/accounting-events";
 
 export async function POST(req:Request,{params}:{params:Promise<{id:string}>}){
   try{
+    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
     const {id}=await params;
     const b=await req.json().catch(()=>({}));
     const result=await db.$transaction(async(tx)=>{
@@ -17,6 +20,8 @@ export async function POST(req:Request,{params}:{params:Promise<{id:string}>}){
         }
       });
       if(!payment) throw new Error("Pagamento não encontrado");
+      if(!payment.sale) throw new Error("Pagamento sem venda vinculada; estorno bloqueado para evitar inconsistência.");
+      if(!payment.method) throw new Error("Pagamento sem meio de pagamento vinculado; revise o cadastro antes do estorno.");
       if(payment.reversedAt) throw new Error("Pagamento já estornado");
       if(payment.sale.canceled) throw new Error("Venda cancelada");
 
@@ -40,11 +45,19 @@ export async function POST(req:Request,{params}:{params:Promise<{id:string}>}){
         where:{id},
         data:{reversedAt,reversalReference:b.reference?String(b.reference):undefined}
       });
+      await enqueueAccountingEvent(tx, {
+        eventType: "PAYMENT_REVERSED",
+        sourceType: "Payment",
+        sourceId: payment.id,
+        idempotencyKey: "PAYMENT_REVERSED:" + payment.id,
+        payload: { amount: Number(payment.amount), entryDate: reversedAt.toISOString(), description: "Estorno do pagamento da venda #" + payment.sale.number + (b.reason ? " — " + String(b.reason) : "") },
+      });
 
       let reversedSettlement=null;
       let updatedAccount=null;
       if(payment.accountSettlement){
         const settlement=payment.accountSettlement;
+        if(!settlement.account) throw new Error("Liquidação sem conta vinculada; estorno bloqueado para preservar o financeiro.");
         if(settlement.reversedAt) throw new Error("Liquidação da conta já foi estornada");
 
         reversedSettlement=await tx.accountSettlement.update({

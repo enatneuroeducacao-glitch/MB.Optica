@@ -1,12 +1,13 @@
-import {syncPublishedProductStock} from "@/lib/site-stock-sync";
+import {enqueuePublishedProductStockSync} from "@/lib/site-stock-outbox";
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
-import {requireRole} from "@/lib/auth";
+import {requireRoleAndPermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 import {writeAudit} from "@/lib/audit";
 
 export async function POST(req:Request){
  try{
-  const actor=await requireRole(["ADMIN","GERENTE","LABORATORIO"]);
+  const actor=await requireRoleAndPermission(["ADMIN","GERENTE","LABORATORIO"],"estoque");
   const b=await req.json();
   if(!b.productId)throw new Error("productId é obrigatório");
   const quantity=Number(b.quantity);
@@ -38,12 +39,19 @@ export async function POST(req:Request){
     if(remaining>0)throw new Error("Estoque insuficiente para o ajuste");
    }
 
-   const movement=await tx.stockMovement.create({data:{productId:product.id,type:"AJUSTE",quantity,unitCost:direction==="ENTRADA"?Number(b.cost??product.cost):undefined,reference:"AJUSTE",referenceId:lotId,notes:b.reason?String(b.reason).trim():"Ajuste de estoque",lotLinks:direction==="SAIDA"?{create:consumed}:undefined}});
+   // Store the movement with its real stock-flow direction. The dashboard and stock
+   // balances classify SAIDA as negative; AJUSTE is historically treated as positive.
+   const movement=await tx.stockMovement.create({data:{productId:product.id,type:direction==="SAIDA"?"SAIDA":"AJUSTE",quantity,unitCost:direction==="ENTRADA"?Number(b.cost??product.cost):undefined,reference:"AJUSTE",referenceId:lotId,notes:b.reason?String(b.reason).trim():"Ajuste de estoque",lotLinks:direction==="SAIDA"?{create:consumed}:undefined}});
    if(lotId)await tx.stockMovementLot.create({data:{movementId:movement.id,lotId,quantity}});
    await writeAudit(tx,{action:"CREATE",entity:"StockMovement",entityId:movement.id,userId:actor.id,metadata:{type:"AJUSTE",direction,quantity,consumed,lotId}});
-   return {movement,direction,consumed,lotId};
+   const siteSync=await enqueuePublishedProductStockSync(tx,product.id);
+   return {movement,direction,consumed,lotId,siteSync};
   });
-  const siteSync=await syncPublishedProductStock(result.movement.productId);
-  return NextResponse.json({...result,siteSync},{status:201});
- }catch(error){return NextResponse.json({error:error instanceof Error?error.message:"Não foi possível ajustar o estoque."},{status:400});}
+  return NextResponse.json(result,{status:201});
+ }catch(error){
+  if(error instanceof Error && (error.message==="UNAUTHORIZED" || error.message==="FORBIDDEN")){
+   return apiError(error,"Não foi possível ajustar o estoque.");
+  }
+  return NextResponse.json({error:error instanceof Error?error.message:"Não foi possível ajustar o estoque."},{status:400});
+ }
 }

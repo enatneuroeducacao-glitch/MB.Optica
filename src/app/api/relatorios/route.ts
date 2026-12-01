@@ -1,5 +1,7 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRoleAndPermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 
 const n=(v:any)=>Number(v||0);
 const startOfDay=(d:Date)=>{const x=new Date(d);x.setHours(0,0,0,0);return x};
@@ -7,11 +9,13 @@ const daysAgo=(days:number)=>{const d=new Date();d.setDate(d.getDate()-days);ret
 
 export async function GET(){
   try{
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "relatorios");
     const today=startOfDay(new Date());
     const since=daysAgo(365);
+    const storeSettings=await db.storeSettings.findFirst({where:{active:true},select:{shiftStartTime:true,shiftEndTime:true,timeTrackingEnabled:true,timezone:true}});
     const [customers,products,orders,sales,accounts,settlements,cashSessions,stockMovements,quotes,prescriptions,appointments,auditLogs,fiscalDocuments,users,suppliers]=await Promise.all([
       db.customer.findMany({select:{id:true,name:true,cpfCnpj:true,phone:true,active:true,createdAt:true}}),
-      db.product.findMany({include:{category:{select:{name:true}},supplier:{select:{name:true}},movements:true}}),
+      db.product.findMany({include:{category:{select:{name:true}},supplier:{select:{name:true}},lots:{where:{archived:false},select:{quantity:true}}}}),
       db.opticalOrder.findMany({include:{customer:{select:{name:true}},seller:{select:{name:true}},items:true,events:true},orderBy:{createdAt:"desc"},take:1000}),
       db.sale.findMany({include:{customer:{select:{name:true}},seller:{select:{name:true}},items:{include:{product:{select:{code:true,description:true}}}},payments:{include:{method:{select:{name:true}}}},accounts:true,fiscalDocument:true},orderBy:{createdAt:"desc"},take:1000}),
       db.account.findMany({include:{customer:{select:{name:true}},supplier:{select:{name:true}},sale:{select:{number:true}}}}),
@@ -27,7 +31,13 @@ export async function GET(){
       db.supplier.findMany({include:{products:{select:{id:true}}},orderBy:{name:"asc"}})
     ]);
 
-    const activeSales=sales.filter((s:any)=>!s.canceled);
+    // Outubro/2026: o período integrado confirmado pelo responsável começa em 17/10.
+    // Preserva os registros anteriores no banco, mas não os mistura ao faturamento desta integração.
+    const isInConfirmedOctoberPeriod=(sale:any)=>{
+      const date=new Date(sale.createdAt);
+      return !(date.getUTCFullYear()===2026 && date.getUTCMonth()===9 && date.getUTCDate()<17);
+    };
+    const activeSales=sales.filter((s:any)=>!s.canceled&&isInConfirmedOctoberPeriod(s));
     const saleTotal=activeSales.reduce((a:number,s:any)=>a+n(s.total),0);
     const saleCost=activeSales.reduce((a:number,s:any)=>a+s.items.reduce((x:number,i:any)=>x+n(i.unitCost)*n(i.quantity),0),0);
     const paid=settlements.filter((x:any)=>x.account.type==="RECEBER").reduce((a:number,x:any)=>a+n(x.amount),0);
@@ -38,11 +48,13 @@ export async function GET(){
     const cashBalance=cashSessionsOpen.reduce((total:number,c:any)=>total+n(c.openingCash)+c.movements.filter((m:any)=>["ENTRADA","REFORCO"].includes(m.kind)).reduce((a:number,m:any)=>a+n(m.amount),0)-c.movements.filter((m:any)=>["SAIDA","SANGRIA"].includes(m.kind)).reduce((a:number,m:any)=>a+n(m.amount),0),0);
 
     const stock=products.map((p:any)=>{
-      const quantity=p.movements.reduce((a:number,m:any)=>a+([ "ENTRADA","AJUSTE","DEVOLUCAO" ].includes(m.type)?n(m.quantity):-n(m.quantity)),0);
-      return {id:p.id,code:p.code,description:p.description,category:p.category?.name||"",brand:p.brand||"",quantity,minimum:n(p.minimumStock),cost:n(p.cost),salePrice:n(p.salePrice)};
+      // Mantém o relatório alinhado à tela de estoque: lotes não arquivados são a fonte do saldo atual.
+      const quantity=p.lots.reduce((a:number,l:any)=>a+n(l.quantity),0);
+      return {id:p.id,code:p.code,description:p.description,category:p.category?.name||"",brand:p.brand||"",quantity,minimum:n(p.minimumStock),cost:n(p.cost),salePrice:n(p.salePrice),stockControlled:p.stockControlled};
     });
-    const lowStock=stock.filter((p:any)=>p.quantity<=p.minimum);
-    const zeroStock=stock.filter((p:any)=>p.quantity<=0);
+    const controlledStock=stock.filter((p:any)=>p.stockControlled);
+    const lowStock=controlledStock.filter((p:any)=>p.quantity<=p.minimum);
+    const zeroStock=controlledStock.filter((p:any)=>p.quantity<=0);
 
     const orderStatuses=["ORCAMENTO","APROVADO","PEDIDO","AGUARDANDO_LABORATORIO","EM_PRODUCAO","RECEBIDO","CONFERENCIA","RETORNO_GARANTIA","PRONTO","ENTREGUE","CANCELADO","DEVOLVIDO"];
     const orderStatus:Record<string,number>={};
@@ -66,14 +78,29 @@ export async function GET(){
     const inconsistencies:Array<{severity:string;type:string;message:string;entity?:string;entityId?:string}>=[];
     const push=(severity:string,type:string,message:string,entity?:string,entityId?:string)=>{inconsistencies.push({severity,type,message,entity,entityId})};
 
+    cashSessions.forEach((session:any)=>{
+      const entries=session.movements.filter((m:any)=>["ENTRADA","REFORCO"].includes(m.kind)).reduce((sum:number,m:any)=>sum+n(m.amount),0);
+      const exits=session.movements.filter((m:any)=>["SAIDA","SANGRIA"].includes(m.kind)).reduce((sum:number,m:any)=>sum+n(m.amount),0);
+      const expected=n(session.openingCash)+entries-exits;
+      if(session.closedAt&&session.closingCash!==null&&Math.abs(n(session.closingCash)-expected)>0.01){
+        const difference=n(session.closingCash)-expected;
+        push("ATENÇÃO","CAIXA","Fechamento da sessão de caixa diverge do saldo calculado em "+("R$ "+Math.abs(difference).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2}))+". Revise as movimentações e a justificativa do fechamento.","CashSession",session.id);
+      }
+      session.movements.forEach((movement:any)=>{
+        if(movement.referenceId&&/^Pagamento da venda\b/i.test(String(movement.description||""))&&!sales.some((sale:any)=>sale.id===movement.referenceId)){
+          push("CRÍTICO","CAIXA","Movimentação de caixa aponta para uma venda de origem inexistente: "+movement.description,"CashMovement",movement.id);
+        }
+      });
+    });
+
     products.forEach((p:any)=>{
       const q=stock.find((x:any)=>x.id===p.id)?.quantity||0;
-      if(q<0)push("CRÍTICO","ESTOQUE","Estoque negativo: "+p.description+" ("+q+")","Product",p.id);
+      if(p.stockControlled&&q<0)push("CRÍTICO","ESTOQUE","Estoque negativo: "+p.description+" ("+q+")","Product",p.id);
       if(n(p.salePrice)>0&&n(p.salePrice)<n(p.cost))push("ALERTA","MARGEM","Preço de venda abaixo do custo: "+p.description,"Product",p.id);
     });
     accounts.forEach((a:any)=>{
       if(n(a.paidAmount)>n(a.amount)+0.01)push("CRÍTICO","FINANCEIRO","Conta com pagamento superior ao valor: "+a.description,"Account",a.id);
-      if(a.dueDate<today&&a.status!=="PAGO"&&a.status!=="CANCELADO")push("ATENÇÃO","VENCIMENTO","Título vencido: "+a.description,"Account",a.id);
+      if(a.dueDate<today&&a.status!=="PAGO"&&a.status!=="CANCELADO"&&!a.writtenOffAt)push("ATENÇÃO","VENCIMENTO","Título vencido: "+a.description,"Account",a.id);
     });
     sales.forEach((s:any)=>{
       const itemTotal=s.items.reduce((a:number,i:any)=>a+n(i.total),0);
@@ -81,7 +108,8 @@ export async function GET(){
       if(!s.canceled&&!s.sellerId)push("CRÍTICO","VENDA","Venda #"+s.number+" sem vendedor","Sale",s.id);
     });
     orders.forEach((o:any)=>{
-      if(["ENTREGUE","PRONTO"].includes(o.status)&&!o.dueDate)push("ALERTA","PEDIDO","Pedido #"+o.number+" sem data de entrega definida","OpticalOrder",o.id);
+      if(o.status==="PRONTO"&&!o.dueDate)push("ALERTA","PEDIDO","Pedido #"+o.number+" pronto para entrega sem data prevista definida","OpticalOrder",o.id);
+      if(o.status==="ENTREGUE"&&!o.deliveredAt)push("ATENÇÃO","PEDIDO","Pedido #"+o.number+" entregue sem data efetiva de entrega registrada. Regularize o histórico se necessário.","OpticalOrder",o.id);
       if(o.status==="EM_PRODUCAO"&&!o.laboratory)push("CRÍTICO","LABORATÓRIO","Pedido #"+o.number+" em produção sem laboratório","OpticalOrder",o.id);
     });
     fiscalDocuments.forEach((f:any)=>{
@@ -100,7 +128,7 @@ export async function GET(){
       sales:{monthly,paymentMethods:Object.entries(paymentMap).map(([name,value])=>({name,value})),bySeller:Object.entries(sellerMap).map(([name,total])=>({name,total})),topItems},
       stock:{items:stock,lowStock,zeroStock,recentMovements:stockMovements.slice(0,100)},
       orders:{byStatus:orderStatus,recent:orders.slice(0,100).map((o:any)=>({number:o.number,status:o.status,customer:o.customer.name,seller:o.seller?.name||"",laboratory:o.laboratory||"",dueDate:o.dueDate,createdAt:o.createdAt}))},
-      finance:{accounts:accounts.slice(0,300),settlements:settlements.slice(0,300),cashSessions:cashSessions.slice(0,90)},
+      finance:{accounts:accounts.slice(0,300),settlements:settlements.slice(0,300),cashSessions:cashSessions.slice(0,90),timeTracking:{enabled:storeSettings?.timeTrackingEnabled??true,shiftStartTime:storeSettings?.shiftStartTime||"09:00",shiftEndTime:storeSettings?.shiftEndTime||"18:00",timezone:storeSettings?.timezone||"America/Sao_Paulo"}},
       customers:{new30:customers.filter((c:any)=>c.createdAt>=daysAgo(30)).length,active:customers.filter((c:any)=>c.active).length,withPhone:customers.filter((c:any)=>c.phone).length,withoutDocument:customers.filter((c:any)=>!c.cpfCnpj).length},
       quotes:{open:quotes.filter((q:any)=>q.status==="ABERTO").length,expired:quotes.filter((q:any)=>q.status==="ABERTO"&&q.validUntil&&q.validUntil<today).length,converted:quotes.filter((q:any)=>q.order).length},
       prescriptions:{total:prescriptions.length,valid:prescriptions.filter((p:any)=>!p.validUntil||p.validUntil>=today).length,expired:prescriptions.filter((p:any)=>p.validUntil&&p.validUntil<today).length},
@@ -112,6 +140,6 @@ export async function GET(){
       inconsistencies
     });
   }catch(error){
-    return NextResponse.json({error:"Não foi possível gerar os relatórios",detail:String(error)},{status:500});
+    return apiError(error,"Não foi possível gerar os relatórios.");
   }
 }
