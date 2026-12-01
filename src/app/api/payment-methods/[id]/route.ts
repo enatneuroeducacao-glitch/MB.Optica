@@ -1,5 +1,7 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRole, requirePermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 import {writeAudit} from "@/lib/audit";
 
 const toBoolean=(value:unknown,defaultValue:boolean)=>{
@@ -15,6 +17,8 @@ const toBoolean=(value:unknown,defaultValue:boolean)=>{
 
 export async function PATCH(req:Request,{params}:{params:Promise<{id:string}>}){
   try{
+    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
+    await requirePermission("vendas");
     const {id}=await params;
     const b=await req.json();
     const data:{
@@ -49,6 +53,6 @@ export async function PATCH(req:Request,{params}:{params:Promise<{id:string}>}){
 
     return NextResponse.json(method);
   }catch(error){
-    return NextResponse.json({error:"Não foi possível atualizar o meio de pagamento",detail:String(error)},{status:400});
+    return apiError(error,"Não foi possível atualizar o meio de pagamento.");
   }
 }
