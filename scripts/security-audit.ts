@@ -1,7 +1,7 @@
 // Security audit coverage for authenticated API routes and page permission groups.
 import fs from "node:fs";
 import path from "node:path";
-import { effectivePermissions, hasPermission, API_PERMISSIONS, API_PUBLIC_AUTHENTICATED, PAGE_PERMISSIONS, PERMISSION_GROUPS } from "../src/lib/permissions";
+import { effectivePermissions, hasPermission, API_PERMISSIONS, API_PUBLIC_AUTHENTICATED, PAGE_PERMISSIONS, PERMISSION_GROUPS, ROLE_API_PREFIXES } from "../src/lib/permissions";
 
 const root=process.cwd();
 const assert=(condition:boolean,message:string)=>{if(!condition)throw new Error("SECURITY AUDIT FAILED: "+message)};
@@ -19,6 +19,13 @@ assert(hasPermission("LABORATORIO",{}, "estoque"), "LABORATORIO must access stoc
 assert(!hasPermission("LABORATORIO",{}, "financeiro"), "LABORATORIO must not access finance");
 assert(hasPermission("VENDEDOR",{financeiro:true}, "financeiro"), "explicit permission grant must be effective");
 assert(!hasPermission("GERENTE",{financeiro:false}, "financeiro"), "explicit permission denial must override role default");
+assert(!hasPermission("ADMIN",{}, "unknown_permission"), "unknown permission keys must be denied, including for ADMIN");
+assert(!hasPermission("VENDEDOR",{}, "contabilidade"), "VENDEDOR must not access accounting");
+assert(API_PERMISSIONS["/api/card-machines"]==="vendas", "card machines must use the sales permission");
+assert(API_PERMISSIONS["/api/site-sync/status"]==="configuracoes", "site sync status must use settings permission");
+assert(ROLE_API_PREFIXES.VENDEDOR.includes("/api/card-machines"), "VENDEDOR must be able to read card machines");
+assert(ROLE_API_PREFIXES.FINANCEIRO.includes("/api/card-machines"), "FINANCEIRO must be able to read card machines");
+assert(ROLE_API_PREFIXES.VENDEDOR.includes("/api/frame-adaptation-orders"), "VENDEDOR must be able to read frame adaptation orders");
 assert(API_PERMISSIONS["/api/financeiro"]==="financeiro", "finance center API must be protected");
 assert(API_PERMISSIONS["/api/sales"]==="vendas", "sales API must be protected by sales permission");
 assert(API_PERMISSIONS["/api/users"]==="usuarios", "users API must be protected by users permission");
@@ -44,6 +51,8 @@ for (const route of platformGuardedRoutes) {
 const apiRoot=path.join(root,"src/app/api");
 const missingPagePermissionGroups=[...new Set(Object.values(PAGE_PERMISSIONS).filter((key)=>!PERMISSION_GROUPS.includes(key)))];
 assert(missingPagePermissionGroups.length===0, "page permissions reference unknown groups: "+missingPagePermissionGroups.join(", "));
+const invalidApiPermissionGroups=[...new Set(Object.values(API_PERMISSIONS).filter((key)=>!PERMISSION_GROUPS.includes(key)))];
+assert(invalidApiPermissionGroups.length===0, "API permissions reference unknown groups: "+invalidApiPermissionGroups.join(", "));
 
 const unmapped=walk(apiRoot).map(file=>{
   const rel=path.relative(apiRoot,path.dirname(file)).split(path.sep).filter(Boolean);
@@ -90,6 +99,8 @@ assert(!fs.existsSync(path.join(root,"middleware.ts")), "root middleware must no
 const middleware=fs.readFileSync(middlewarePath,"utf8");
 assert(middleware.includes("permissionForApi"), "middleware does not enforce API permissions");
 assert(middleware.includes("effectivePermissionFromToken"), "middleware does not evaluate session permissions");
+assert(middleware.includes("AUTH_SECRET_MISSING_OR_INVALID"), "middleware must distinguish invalid auth configuration from an invalid session");
+assert(middleware.includes("status: 503"), "middleware must return 503 when AUTH_SECRET is unavailable");
 assert(middleware.includes('response.headers.set("X-Content-Type-Options", "nosniff")'), "middleware security headers are missing");
 
 const protectedRouteFiles = [
