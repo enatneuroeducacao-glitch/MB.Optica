@@ -1,5 +1,7 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRoleAndPermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 import {writeAudit} from "@/lib/audit";
 
 const toBoolean=(value:unknown,defaultValue:boolean)=>{
@@ -14,6 +16,8 @@ const toBoolean=(value:unknown,defaultValue:boolean)=>{
 };
 
 export async function GET(){
+  try{
+    await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"], "vendas");
   const defaults=[
     {name:"PIX",isCash:false},
     {name:"Cartão de débito",isCash:false},
@@ -26,10 +30,14 @@ export async function GET(){
   }
   const methods=await db.paymentMethod.findMany({where:{active:true},orderBy:{name:"asc"}});
   return NextResponse.json(methods);
+  }catch(error){
+    return apiError(error,"Não foi possível consultar os dados solicitados.");
+  }
 }
 
 export async function POST(req:Request){
   try{
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "vendas");
     const b=await req.json();
     const name=String(b.name||"").trim();
     if(!name) throw new Error("Nome do meio de pagamento é obrigatório");
@@ -49,6 +57,6 @@ export async function POST(req:Request){
 
     return NextResponse.json(method,{status:201});
   }catch(error){
-    return NextResponse.json({error:"Não foi possível criar o meio de pagamento",detail:String(error)},{status:400});
+    return apiError(error,"Não foi possível criar o meio de pagamento.");
   }
 }
