@@ -1,11 +1,14 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRoleAndPermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 
 const num=(v:any)=>Number(v||0);
 const money=(v:number)=>Math.round(v*100)/100;
 
 export async function GET(){
   try{
+    await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO","LABORATORIO"], "dashboard");
     const today=new Date();
     const start=new Date(today); start.setHours(0,0,0,0);
     const tomorrow=new Date(start); tomorrow.setDate(tomorrow.getDate()+1);
@@ -156,7 +159,7 @@ export async function GET(){
       ]
     });
   }catch(error){
-    return NextResponse.json({error:"Não foi possível gerar o relatório de saúde econômica",detail:String(error)},{status:500});
+    return apiError(error,"Não foi possível gerar o relatório de saúde econômica.");
   }
 }
 

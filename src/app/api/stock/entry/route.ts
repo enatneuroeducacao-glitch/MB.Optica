@@ -1,12 +1,13 @@
 import {enqueuePublishedProductStockSync} from "@/lib/site-stock-outbox";
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
-import {requireRole} from "@/lib/auth";
+import {requireRoleAndPermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 import {writeAudit} from "@/lib/audit";
 
 export async function POST(req:Request){
  try{
-  const actor=await requireRole(["ADMIN","GERENTE","LABORATORIO"]);
+  const actor=await requireRoleAndPermission(["ADMIN","GERENTE","LABORATORIO"],"estoque");
   const b=await req.json();
   if(!b.productId)throw new Error("productId é obrigatório");
   const quantity=Number(b.quantity);
@@ -29,5 +30,10 @@ export async function POST(req:Request){
    return {lot,movement,siteSync};
   });
   return NextResponse.json(result,{status:201});
- }catch(error){return NextResponse.json({error:error instanceof Error?error.message:"Não foi possível registrar a entrada."},{status:400});}
+ }catch(error){
+  if(error instanceof Error && (error.message==="UNAUTHORIZED" || error.message==="FORBIDDEN")){
+   return apiError(error,"Não foi possível registrar a entrada.");
+  }
+  return NextResponse.json({error:error instanceof Error?error.message:"Não foi possível registrar a entrada."},{status:400});
+ }
 }

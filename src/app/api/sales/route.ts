@@ -3,12 +3,13 @@ import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
 import {Prisma} from "@prisma/client";
 import {writeAudit} from "@/lib/audit";
-import {requireRole} from "@/lib/auth";
+import {requireRoleAndPermission} from "@/lib/auth";
 import {enqueueAccountingEvent} from "@/lib/accounting-events";
+import {apiError} from "@/lib/api-error";
 
 export async function POST(req:Request){
   try{
-    const actor=await requireRole(["ADMIN","GERENTE","VENDEDOR"]);
+    const actor=await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR"], "vendas");
     const b=await req.json();
     if(!b.customerId) throw new Error("customerId é obrigatório");
     if(!b.sellerId) throw new Error("sellerId é obrigatório");
@@ -376,12 +377,16 @@ export async function POST(req:Request){
 
     return NextResponse.json({...result,siteSync:{queued:true}},{status:201});
   }catch(error){
-    return NextResponse.json({error:"Não foi possível registrar a venda",detail:String(error)},{status:400});
+    if(error instanceof Error && (error.message==="UNAUTHORIZED" || error.message==="FORBIDDEN")){
+      return apiError(error,"Não foi possível registrar a venda.");
+    }
+    return NextResponse.json({error:"Não foi possível registrar a venda."},{status:400});
   }
 }
 
 export async function GET(){
   try{
+    await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"], "vendas");
     const rows=await db.sale.findMany({
       orderBy:{createdAt:"desc"},
       take:100,
@@ -398,6 +403,6 @@ export async function GET(){
     });
     return NextResponse.json(rows);
   }catch(error){
-    return NextResponse.json({error:"Não foi possível carregar as vendas",detail:String(error)},{status:500});
+    return apiError(error,"Não foi possível carregar as vendas.");
   }
 }
