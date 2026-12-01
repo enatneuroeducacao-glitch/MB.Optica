@@ -6,6 +6,8 @@ import {Prisma} from "@prisma/client";
 import {writeAudit} from "@/lib/audit";
 import {enqueueAccountingEvent} from "@/lib/accounting-events";
 
+class PaymentIdempotencyConflictError extends Error {}
+
 export async function POST(req:Request){
   let requestedIdempotencyKey="";
   try{
@@ -21,7 +23,7 @@ export async function POST(req:Request){
     const result=await db.$transaction(async(tx)=>{
       const previous=await tx.accountSettlement.findUnique({where:{idempotencyKey}});
       if(previous){
-        if(previous.accountId!==String(b.accountId)||Math.abs(Number(previous.amount)-amount)>=0.001) throw new Error("Chave de idempotência já utilizada com dados diferentes.");
+        if(previous.accountId!==String(b.accountId)||Math.abs(Number(previous.amount)-amount)>=0.001) throw new PaymentIdempotencyConflictError("Chave de idempotência já utilizada com dados diferentes.");
         const account=await tx.account.findUnique({where:{id:previous.accountId}});
         return {account,settlement:previous,movement:null,alreadyProcessed:true};
       }
@@ -121,6 +123,7 @@ export async function POST(req:Request){
 
     return NextResponse.json(result,{status:201});
   }catch(error){
+    if(error instanceof PaymentIdempotencyConflictError) return NextResponse.json({error:error.message},{status:409});
     if(error instanceof Prisma.PrismaClientKnownRequestError && error.code==="P2002" && requestedIdempotencyKey){
       try{
         const existing=await db.accountSettlement.findUnique({where:{idempotencyKey:requestedIdempotencyKey}});
