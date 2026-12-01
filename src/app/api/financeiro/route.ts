@@ -134,7 +134,6 @@ export async function GET(){
     const paymentsBySale=new Map<string,any[]>();
     for(const payment of salePayments){const list=paymentsBySale.get(payment.saleId)||[];list.push({...payment,method:{name:methodNames.get(payment.methodId)||""}});paymentsBySale.set(payment.saleId,list);}
     const salesWithPayments=sales.map((sale:any)=>({...sale,payments:paymentsBySale.get(sale.id)||[]}));
-    const now=new Date();
     const closedMonths:number[]=[];
     for(let i=1;i<=6;i++){const d=new Date(now.getFullYear(),now.getMonth()-i,1);const key=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");closedMonths.push(monthlyMap.get(key)?.revenue||0)}
     const average6=closedMonths.reduce((a,b)=>a+b,0)/6;
