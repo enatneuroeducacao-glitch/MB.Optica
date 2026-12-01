@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { SignJWT, jwtVerify, type JWTPayload } from "jose";
 import { db } from "@/lib/db";
-import { effectivePermissions } from "@/lib/permissions";
+import { effectivePermissions, hasPermission } from "@/lib/permissions";
 import { enforceSubscriptionAccess } from "@/lib/subscription";
 
 export const AUTH_COOKIE = "mb_optica_session";
@@ -37,18 +37,24 @@ export async function getCurrentUser() {
   const token = (await cookies()).get(AUTH_COOKIE)?.value;
   if (!token) return null;
 
+  const key = secretKey();
+  let payload: SessionPayload;
   try {
-    const payload = await verifySessionToken(token);
-    if (!payload.userId || typeof payload.version !== "number") return null;
-    const user = await db.user.findUnique({
-      where: { id: payload.userId },
-      select: { id: true, name: true, email: true, mbEmail: true, role: true, active: true, mustChangePassword: true, sessionVersion: true, permissions: true },
-    });
-    if (!user || !user.active || user.sessionVersion !== payload.version) return null;
-    return { id: user.id, name: user.name, email: user.email, mbEmail: user.mbEmail, role: user.role, active: user.active, mustChangePassword: user.mustChangePassword, permissions: effectivePermissions(user.role, user.permissions) };
+    const verified = await jwtVerify<SessionPayload>(token, key, { algorithms: ["HS256"] });
+    payload = verified.payload;
   } catch {
+    // Invalid, expired or malformed tokens are authentication failures.
+    // Database/configuration failures are deliberately not swallowed here.
     return null;
   }
+  if (!payload.userId || typeof payload.version !== "number") return null;
+
+  const user = await db.user.findUnique({
+    where: { id: payload.userId },
+    select: { id: true, name: true, email: true, mbEmail: true, role: true, active: true, mustChangePassword: true, sessionVersion: true, permissions: true },
+  });
+  if (!user || !user.active || user.sessionVersion !== payload.version) return null;
+  return { id: user.id, name: user.name, email: user.email, mbEmail: user.mbEmail, role: user.role, active: user.active, mustChangePassword: user.mustChangePassword, permissions: effectivePermissions(user.role, user.permissions) };
 }
 
 export async function requireUser() {
@@ -66,7 +72,7 @@ export async function requireRole(roles: string[]) {
 
 export async function requirePermission(permission: string) {
   const user = await requireUser();
-  if (user.permissions?.[permission] === false) throw new Error("FORBIDDEN");
+  if (!hasPermission(user.role, user.permissions, permission)) throw new Error("FORBIDDEN");
   return user;
 }
 
