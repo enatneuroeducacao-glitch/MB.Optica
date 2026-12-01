@@ -50,10 +50,11 @@ export async function GET(){
     const stock=products.map((p:any)=>{
       // Mantém o relatório alinhado à tela de estoque: lotes não arquivados são a fonte do saldo atual.
       const quantity=p.lots.reduce((a:number,l:any)=>a+n(l.quantity),0);
-      return {id:p.id,code:p.code,description:p.description,category:p.category?.name||"",brand:p.brand||"",quantity,minimum:n(p.minimumStock),cost:n(p.cost),salePrice:n(p.salePrice)};
+      return {id:p.id,code:p.code,description:p.description,category:p.category?.name||"",brand:p.brand||"",quantity,minimum:n(p.minimumStock),cost:n(p.cost),salePrice:n(p.salePrice),stockControlled:p.stockControlled};
     });
-    const lowStock=stock.filter((p:any)=>p.quantity<=p.minimum);
-    const zeroStock=stock.filter((p:any)=>p.quantity<=0);
+    const controlledStock=stock.filter((p:any)=>p.stockControlled);
+    const lowStock=controlledStock.filter((p:any)=>p.quantity<=p.minimum);
+    const zeroStock=controlledStock.filter((p:any)=>p.quantity<=0);
 
     const orderStatuses=["ORCAMENTO","APROVADO","PEDIDO","AGUARDANDO_LABORATORIO","EM_PRODUCAO","RECEBIDO","CONFERENCIA","RETORNO_GARANTIA","PRONTO","ENTREGUE","CANCELADO","DEVOLVIDO"];
     const orderStatus:Record<string,number>={};
@@ -79,7 +80,7 @@ export async function GET(){
 
     products.forEach((p:any)=>{
       const q=stock.find((x:any)=>x.id===p.id)?.quantity||0;
-      if(q<0)push("CRÍTICO","ESTOQUE","Estoque negativo: "+p.description+" ("+q+")","Product",p.id);
+      if(p.stockControlled&&q<0)push("CRÍTICO","ESTOQUE","Estoque negativo: "+p.description+" ("+q+")","Product",p.id);
       if(n(p.salePrice)>0&&n(p.salePrice)<n(p.cost))push("ALERTA","MARGEM","Preço de venda abaixo do custo: "+p.description,"Product",p.id);
     });
     accounts.forEach((a:any)=>{
