@@ -8,10 +8,10 @@ const PUBLIC_API = new Set(["/api/auth/login", "/api/auth/logout", "/api/auth/bo
 
 const ROLE_PREFIXES: Record<string, string[]> = {
   ADMIN: ["*"],
-  GERENTE: ["/", "/agenda", "/clientes", "/receitas", "/orcamentos", "/pedidos", "/laboratorio", "/produtos", "/estoque", "/fornecedores", "/vendas", "/financeiro", "/relatorios", "/configuracoes", "/migracao"],
-  VENDEDOR: ["/", "/agenda", "/clientes", "/receitas", "/orcamentos", "/pedidos", "/vendas", "/produtos"],
+  GERENTE: ["/", "/agenda", "/clientes", "/receitas", "/orcamentos", "/pedidos", "/laboratorio", "/armacoes-terceiros", "/produtos", "/estoque", "/fornecedores", "/vendas", "/financeiro", "/relatorios", "/configuracoes", "/migracao"],
+  VENDEDOR: ["/", "/agenda", "/clientes", "/receitas", "/orcamentos", "/pedidos", "/armacoes-terceiros", "/vendas", "/produtos"],
   FINANCEIRO: ["/", "/vendas", "/financeiro", "/relatorios"],
-  LABORATORIO: ["/", "/pedidos", "/laboratorio", "/produtos"],
+  LABORATORIO: ["/", "/pedidos", "/laboratorio", "/armacoes-terceiros", "/produtos"],
 };
 
 function secretKey() {
