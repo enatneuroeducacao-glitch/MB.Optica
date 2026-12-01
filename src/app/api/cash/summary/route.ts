@@ -24,7 +24,8 @@ export async function GET(){
     const exits=session.movements.filter(m=>m.kind==="SAIDA"||m.kind==="SANGRIA").reduce((sum,m)=>sum+Number(m.amount),0);
     const cashPayments=payments.filter(p=>p.method?.isCash === true).reduce((sum,p)=>sum+Number(p.amount),0);
     const nonCashPayments=payments.filter(p=>p.method?.isCash !== true).reduce((sum,p)=>sum+Number(p.amount),0);
-    const expectedCash=Number(session.openingCash)+cashPayments+entries-exits;
+    // Pagamentos em dinheiro já geram CashMovement na venda; somá-los novamente duplicaria o saldo esperado.
+    const expectedCash=Number(session.openingCash)+entries-exits;
     return NextResponse.json({
       session:{id:session.id,openedAt:session.openedAt,openingCash:Number(session.openingCash)},
       totals:{cashPayments,nonCashPayments,entries,exits,expectedCash},
