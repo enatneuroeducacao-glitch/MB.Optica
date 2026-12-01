@@ -84,7 +84,7 @@ export async function GET(){
       const expected=n(session.openingCash)+entries-exits;
       if(session.closedAt&&session.closingCash!==null&&Math.abs(n(session.closingCash)-expected)>0.01){
         const difference=n(session.closingCash)-expected;
-        push("ATENÇÃO","CAIXA","Fechamento da sessão de caixa diverge do saldo calculado em "+formatMoney(Math.abs(difference))+". Revise as movimentações e a justificativa do fechamento.","CashSession",session.id);
+        push("ATENÇÃO","CAIXA","Fechamento da sessão de caixa diverge do saldo calculado em "+("R$ "+Math.abs(difference).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2}))+". Revise as movimentações e a justificativa do fechamento.","CashSession",session.id);
       }
       session.movements.forEach((movement:any)=>{
         if(movement.referenceId&&/^Pagamento da venda\b/i.test(String(movement.description||""))&&!sales.some((sale:any)=>sale.id===movement.referenceId)){
