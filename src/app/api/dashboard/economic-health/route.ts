@@ -26,7 +26,7 @@ export async function GET(){
       db.account.findMany({where:{type:"PAGAR",status:{in:["PENDENTE","PARCIAL"]}},select:{amount:true,paidAmount:true}}),
       db.account.count({where:{status:{in:["PENDENTE","PARCIAL"]},dueDate:{lt:start}}}),
       db.cashSession.findMany({where:{closedAt:null},include:{movements:true},orderBy:{openedAt:"desc"},take:10}),
-      db.product.findMany({where:{active:true},select:{minimumStock:true,lots:{where:{archived:false},select:{quantity:true}}}}),
+      db.product.findMany({where:{active:true},select:{minimumStock:true,stockControlled:true,lots:{where:{archived:false},select:{quantity:true}}}}),
       db.sale.findMany({where:{canceled:false,createdAt:{gte:start,lt:tomorrow}},select:{total:true}}),
       db.legacyRecord.findMany({where:{source:"BEEPSTART"},select:{collectionKey:true,payload:true}})
     ]);
@@ -40,9 +40,10 @@ export async function GET(){
       return total+num(c.openingCash)+inMov-outMov;
     },0);
     // Usa o mesmo saldo por lotes da tela de estoque, sem somar ajustes legados sem lote.
-    const stock=products.map((p:any)=>p.lots.reduce((s:number,l:any)=>s+num(l.quantity),0));
-    const lowStock=stock.filter((q:number,i:number)=>q<=num(products[i].minimumStock)).length;
-    const zeroStock=stock.filter((q:number)=>q<=0).length;
+    const stock=products.map((p:any)=>({quantity:p.lots.reduce((s:number,l:any)=>s+num(l.quantity),0),minimumStock:num(p.minimumStock),stockControlled:p.stockControlled}));
+    const controlledStock=stock.filter((p:any)=>p.stockControlled);
+    const lowStock=controlledStock.filter((p:any)=>p.quantity<=p.minimumStock).length;
+    const zeroStock=controlledStock.filter((p:any)=>p.quantity<=0).length;
     const todaySales=salesToday.reduce((s:number,x:any)=>s+num(x.total),0);
 
     let billing=0,received=0,legacyReceivable=0,legacyPayable=0,salesCount=0;
@@ -94,7 +95,7 @@ export async function GET(){
 
     if(receivable>payable) positives.push("O saldo operacional a receber é superior ao saldo operacional a pagar.");
     if(cashSessions.length>0 && cashBalance>0) positives.push("Há caixa operacional aberto com saldo positivo no momento da análise.");
-    if(lowStock<products.length && products.length>0) positives.push(`A maior parte do catálogo ativo não está abaixo do estoque mínimo (${products.length-lowStock} de ${products.length}).`);
+    if(lowStock<controlledStock.length && controlledStock.length>0) positives.push(`A maior parte dos produtos com controle de estoque não está abaixo do mínimo (${controlledStock.length-lowStock} de ${controlledStock.length}).`);
     if(collectionRate!==null && collectionRate>=50) positives.push(`No histórico BeepStart de 2026, os recebimentos representam ${collectionRate.toFixed(1).replace(".",",")}% do faturamento registrado.`);
     if(salesCount>0) positives.push(`O histórico de 2026 registra ${salesCount.toLocaleString("pt-BR")} venda(s), fornecendo uma base para acompanhar evolução mensal.`);
     if(!positives.length) positives.push("Ainda não há evidência suficiente nos dados atuais para apontar um fator favorável com segurança.");
