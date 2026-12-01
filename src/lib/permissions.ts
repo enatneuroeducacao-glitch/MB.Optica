@@ -75,6 +75,17 @@ export const API_PERMISSIONS: Record<string, string> = {
   "/api/fiscal/homologacao":"configuracoes",
   "/api/migration":"migracao",
   "/api/gestao/indicadores":"relatorios",
+  "/api/agenda/birthdays":"agenda",
+  "/api/assinatura":"configuracoes",
+  "/api/card-machines":"vendas",
+  "/api/contabilidade":"contabilidade",
+  "/api/fiscal/produtos/lote":"produtos",
+  "/api/frame-adaptation-orders":"pedidos",
+  "/api/reports/monthly-target":"relatorios",
+  "/api/site/collections":"produtos",
+  "/api/site/products":"produtos",
+  "/api/site-sync/status":"produtos",
+  "/api/third-party-frames":"armacoesTerceiros",
 };
 
 export const API_PUBLIC_AUTHENTICATED = new Set(["/api/health","/api/auth/me","/api/auth/change-password","/api/auth/forgot-password","/api/auth/reset-password","/api/branding","/api/version","/api/entitlements"]);

@@ -1,10 +1,12 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
-import {requireRole} from "@/lib/auth";
+import {requireRoleAndPermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 import {writeAudit} from "@/lib/audit";
 
 export async function GET(){
   try{
+    await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"], "vendas");
     const defaults=["Ton","Infinity","Mercado Pago"];
     for(const name of defaults){
       await db.cardMachine.upsert({
@@ -19,13 +21,13 @@ export async function GET(){
     });
     return NextResponse.json(machines);
   }catch(error){
-    return NextResponse.json({error:"Não foi possível carregar as maquininhas",detail:String(error)},{status:500});
+    return apiError(error,"Não foi possível carregar as maquininhas.");
   }
 }
 
 export async function POST(req:Request){
   try{
-    const actor=await requireRole(["ADMIN","GERENTE"]);
+    const actor=await requireRoleAndPermission(["ADMIN","GERENTE"], "vendas");
     const body=await req.json();
     const name=String(body.name||"").trim();
     if(!name) throw new Error("Informe o nome da maquininha");
@@ -47,6 +49,6 @@ export async function POST(req:Request){
 
     return NextResponse.json(machine,{status:201});
   }catch(error){
-    return NextResponse.json({error:"Não foi possível cadastrar a maquininha",detail:String(error)},{status:400});
+    return apiError(error,"Não foi possível cadastrar a maquininha.");
   }
 }
