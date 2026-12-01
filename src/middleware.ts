@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jwtVerify } from "jose";
-import { API_PERMISSIONS, API_PUBLIC_AUTHENTICATED, PAGE_PERMISSIONS, ROLE_API_PREFIXES, ROLE_DEFAULT_PERMISSIONS, WRITE_ROLES, pathMatches } from "@/lib/permissions";
+import { API_PERMISSIONS, API_PUBLIC_AUTHENTICATED, PAGE_PERMISSIONS, PERMISSION_GROUPS, ROLE_API_PREFIXES, ROLE_DEFAULT_PERMISSIONS, WRITE_ROLES, pathMatches } from "@/lib/permissions";
 
 const COOKIE = "mb_optica_session";
 const PUBLIC_PAGES = new Set(["/inicio", "/login", "/setup", "/acesso-negado", "/primeiro-acesso", "/esqueci-senha", "/redefinir-senha"]);
@@ -38,6 +38,7 @@ function permissionForApi(pathname: string) {
 }
 
 function effectivePermissionFromToken(role: string, permissions: unknown, key: string) {
+  if (!PERMISSION_GROUPS.includes(key)) return false;
   if (role === "ADMIN") return true;
   if (permissions && typeof permissions === "object" && !Array.isArray(permissions)) {
     const value = (permissions as Record<string, unknown>)[key];
@@ -63,30 +64,54 @@ export async function middleware(request: NextRequest) {
   const token = request.cookies.get(COOKIE)?.value;
   const key = secretKey();
 
-  if (!token || !key) {
-    if (pathname === "/") {
-      return NextResponse.redirect(new URL("/inicio", request.url));
+  if (!key) {
+    console.error(JSON.stringify({
+      level: "error",
+      event: "auth_configuration_error",
+      code: "AUTH_SECRET_MISSING_OR_INVALID",
+      route: pathname,
+      timestamp: new Date().toISOString(),
+    }));
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: "Serviço temporariamente indisponível." }, { status: 503, headers: response.headers });
     }
+    return NextResponse.redirect(new URL("/login", request.url));
+  }
+
+  if (!token) {
+    if (pathname === "/") return NextResponse.redirect(new URL("/inicio", request.url));
     if (pathname.startsWith("/api/")) {
       return NextResponse.json({ error: "Não autenticado." }, { status: 401, headers: response.headers });
     }
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
+  let verified;
   try {
-    const verified = await jwtVerify(token, key, { algorithms: ["HS256"] });
-    const role = typeof verified.payload.role === "string" ? verified.payload.role : "";
-  
+    verified = await jwtVerify(token, key, { algorithms: ["HS256"] });
+  } catch {
     if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ error: "Sessão inválida." }, { status: 401, headers: response.headers });
+    }
+    const login = NextResponse.redirect(new URL("/login", request.url));
+    login.cookies.delete(COOKIE);
+    return login;
+  }
+
+  const role = typeof verified.payload.role === "string" ? verified.payload.role : "";
+  if (pathname.startsWith("/api/")) {
       if (API_PUBLIC_AUTHENTICATED.has(pathname)) return response;
-      if (pathname === "/api/settings" && request.method === "GET") return response;
+      if (pathname.startsWith("/api/platform/")) return response;
 
       if (!apiPathAllowed(role, pathname)) {
         return NextResponse.json({ error: "Acesso não autorizado para este perfil." }, { status: 403, headers: response.headers });
       }
 
       const permission = permissionForApi(pathname);
-      if (permission && !effectivePermissionFromToken(role, verified.payload.permissions, permission)) {
+      if (!permission) {
+        return NextResponse.json({ error: "Rota sem classificação de acesso." }, { status: 403, headers: response.headers });
+      }
+      if (!effectivePermissionFromToken(role, verified.payload.permissions, permission)) {
         return NextResponse.json({ error: "Acesso bloqueado pela permissão individual deste usuário." }, { status: 403, headers: response.headers });
       }
 
@@ -107,14 +132,6 @@ export async function middleware(request: NextRequest) {
     }
 
     return response;
-  } catch {
-    if (pathname.startsWith("/api/")) {
-      return NextResponse.json({ error: "Sessão inválida." }, { status: 401, headers: response.headers });
-    }
-    const login = NextResponse.redirect(new URL("/login", request.url));
-    login.cookies.delete(COOKIE);
-    return login;
-  }
 }
 
 export const config = {

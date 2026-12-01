@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { ZodError } from "zod";
+import { randomUUID } from "node:crypto";
 
 export function apiError(error: unknown, fallback = "Não foi possível concluir a operação.") {
   if (error instanceof ZodError) return NextResponse.json({ error: "Dados inválidos.", details: error.issues.map(issue => ({ field: issue.path.join(".") || "formulário", message: issue.message })) }, { status: 422 });
@@ -33,8 +34,41 @@ export function apiError(error: unknown, fallback = "Não foi possível concluir
     if (error.code === "P2025") return NextResponse.json({ error: "Registro não encontrado." }, { status: 404 });
     if (error.code === "P2003") return NextResponse.json({ error: "A operação viola uma referência existente." }, { status: 409 });
   }
-  if (process.env.NODE_ENV !== "production" && error instanceof Error) {
-    return NextResponse.json({ error: fallback, detail: error.message }, { status: 500 });
+  const requestId = randomUUID();
+  const unavailableCodes = new Set(["P1001", "P1002", "P1008", "P1017", "P2024"]);
+  const prismaCode = error instanceof Prisma.PrismaClientKnownRequestError
+    ? error.code
+    : error instanceof Prisma.PrismaClientInitializationError
+      ? error.errorCode || "INITIALIZATION_ERROR"
+      : undefined;
+  const status = prismaCode && unavailableCodes.has(prismaCode) ? 503 : 500;
+  const safeMeta: Record<string, string | string[]> = {};
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    for (const key of ["modelName", "target", "field_name", "constraint", "relation_name", "column_name"]) {
+      const value = error.meta?.[key];
+      if (typeof value === "string") safeMeta[key] = value.slice(0, 160);
+      else if (Array.isArray(value) && value.every((item) => typeof item === "string")) {
+        safeMeta[key] = value.slice(0, 12).map((item) => item.slice(0, 80));
+      }
+    }
   }
-  return NextResponse.json({ error: fallback }, { status: 500 });
+
+  console.error(JSON.stringify({
+    level: "error",
+    event: "api_exception",
+    requestId,
+    timestamp: new Date().toISOString(),
+    environment: process.env.NODE_ENV || "unknown",
+    errorName: error instanceof Error ? error.name : typeof error,
+    status,
+    ...(prismaCode ? { prismaCode } : {}),
+    ...(error instanceof Prisma.PrismaClientKnownRequestError ? { clientVersion: error.clientVersion } : {}),
+    ...(error instanceof Prisma.PrismaClientInitializationError ? { clientVersion: error.clientVersion } : {}),
+    ...(Object.keys(safeMeta).length ? { prismaMeta: safeMeta } : {}),
+  }));
+
+  if (process.env.NODE_ENV !== "production" && error instanceof Error) {
+    return NextResponse.json({ error: fallback, detail: error.message, requestId }, { status });
+  }
+  return NextResponse.json({ error: fallback, requestId }, { status });
 }
