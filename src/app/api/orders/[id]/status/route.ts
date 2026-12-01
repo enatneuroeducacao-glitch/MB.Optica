@@ -1,10 +1,14 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRole, requirePermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 import {OrderStatus} from "@prisma/client";
 import {writeAudit} from "@/lib/audit";
 
 export async function PATCH(req:Request,{params}:{params:Promise<{id:string}>}){
   try{
+    await requireRole(["ADMIN","GERENTE","VENDEDOR","LABORATORIO"]);
+    await requirePermission("pedidos");
     const {id}=await params;
     const b=await req.json();
 
