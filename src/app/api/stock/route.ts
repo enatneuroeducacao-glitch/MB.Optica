@@ -1,11 +1,12 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
-import {requireRole} from "@/lib/auth";
+import {requireRole, requirePermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
 
 export async function GET(){
   try{
     await requireRole(["ADMIN","GERENTE","LABORATORIO"]);
+    await requirePermission("estoque");
   const products=await db.product.findMany({
     where:{active:true},
     include:{lots:{where:{archived:false}}},
