@@ -66,7 +66,10 @@ export async function POST(request: Request) {
       if (!event) throw new AccountingEventValidationError("Evento contábil não encontrado.");
       if (event.status === "PROCESSADO" && event.entryId) {
         const existing = await tx.accountingEntry.findUnique({ where: { id: event.entryId }, include: { lines: true } });
-        return { alreadyProcessed: true, entry: existing };
+        if (existing && (existing.status === "ESTORNADO" || existing.reversedAt)) {
+          throw new AccountingEventValidationError("Este evento já foi contabilizado, mas seu lançamento foi estornado. Não é seguro reapresentá-lo como processado; revise o histórico contábil.");
+        }
+        if (existing) return { alreadyProcessed: true, entry: existing };
       }
       // Idempotency is checked before periods, mappings, or source reconstruction.
       // A previous successful posting must remain safe to retry even if configuration later changes.
