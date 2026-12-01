@@ -29,11 +29,12 @@ export async function POST(req:Request){
       if(!account) throw new Error("Conta não encontrada");
       if(account.status==="PAGO"||account.status==="CANCELADO") throw new Error("Conta não pode receber nova quitação");
 
-      let methodRecord=null;
-      if(b.methodId){
-        methodRecord=await tx.paymentMethod.findUnique({where:{id:String(b.methodId)}});
-        if(!methodRecord||!methodRecord.active) throw new Error("Meio de pagamento inválido");
-      }
+      const methodRecord=b.methodId
+        ? await tx.paymentMethod.findUnique({where:{id:String(b.methodId)}})
+        : b.method
+          ? await tx.paymentMethod.findFirst({where:{name:String(b.method),active:true}})
+          : null;
+      if(!methodRecord||!methodRecord.active) throw new Error("Selecione um meio de pagamento cadastrado e ativo.");
       const paid=Number(account.paidAmount||0)+amount;
       const total=Number(account.amount);
       if(paid>total) throw new Error("Pagamento superior ao saldo da conta");
@@ -69,7 +70,7 @@ export async function POST(req:Request){
               sessionId:session.id,
               kind:account.type==="RECEBER"?"ENTRADA":"SAIDA",
               amount,
-              description:"Pagamento: "+account.description,
+              description:(account.type==="RECEBER"?"Recebimento: ":"Pagamento: ")+account.description,
               referenceId:account.id
             }
           })
@@ -87,9 +88,29 @@ export async function POST(req:Request){
             description: "Quitação de fornecedor: " + account.description,
             accountId: account.id,
             supplierId: account.supplierId,
-            paymentMethod: b.method || methodRecord?.name || null,
-            paymentMethodId: methodRecord?.id || null,
+            paymentMethod: methodRecord.name,
+            paymentMethodName: methodRecord.name,
+            paymentMethodId: methodRecord.id,
             reference: b.reference || null,
+          },
+        });
+      } else {
+        await enqueueAccountingEvent(tx, {
+          eventType: "PAYMENT_RECEIVED",
+          sourceType: "AccountSettlement",
+          sourceId: settlement.id,
+          idempotencyKey: "PAYMENT_RECEIVED:SETTLEMENT:" + settlement.id,
+          payload: {
+            amount,
+            entryDate: settlement.paidAt.toISOString(),
+            description: "Recebimento: " + account.description,
+            paymentMethod: methodRecord.name,
+            paymentMethodName: methodRecord.name,
+            paymentMethodId: methodRecord.id,
+            isCash: methodRecord.isCash,
+            reference: b.reference || null,
+            accountId: account.id,
+            settlementId: settlement.id,
           },
         });
       }
