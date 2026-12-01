@@ -175,6 +175,7 @@ export async function GET(){
 }
 
 export async function POST(req:Request){
+  let requestedIdempotencyKey = "";
   try{
     await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "financeiro");
     const b=await req.json();
@@ -295,6 +296,9 @@ export async function POST(req:Request){
     }
     if(b.action==="SETTLE_ACCOUNT"){
       const accountId=String(b.accountId||""); const amount=Number(b.amount);
+      const idempotencyKey=String(b.idempotencyKey||"").trim();
+      requestedIdempotencyKey=idempotencyKey;
+      if(!idempotencyKey||idempotencyKey.length>128) throw new Error("Chave de segurança da liquidação ausente. Atualize a tela e tente novamente.");
       if(!accountId||!Number.isFinite(amount)||amount<=0) throw new Error("Conta e valor são obrigatórios");
       const cardMachineId=String(b.cardMachineId||"");const isCard=/cartão|cartao/i.test(String(b.method||""));const cardInstallments=Number(b.cardInstallments);const cardFeeRate=Number(b.cardFeeRate);
       if(isCard&&(!cardMachineId||!Number.isInteger(cardInstallments)||cardInstallments<1||!Number.isFinite(cardFeeRate)||cardFeeRate<0||cardFeeRate>100))throw new Error("Dados do cartão inválidos: maquininha, parcelas e taxa de 0 a 100% são obrigatórios");
@@ -302,6 +306,19 @@ export async function POST(req:Request){
       const cardFeeAmount=isCard?Number((amount*cardFeeRate/100).toFixed(2)):null;const cardNetAmount=isCard?Number((amount-cardFeeAmount!).toFixed(2)):null;
 
       const result=await db.$transaction(async tx=>{
+        const previous=await tx.accountSettlement.findUnique({where:{idempotencyKey}});
+        if(previous){
+          const same=previous.accountId===accountId
+            && Math.abs(Number(previous.amount)-amount)<0.001
+            && String(previous.method||"")===String(b.method||"")
+            && String(previous.reference||"")===String(b.reference||"")
+            && String(previous.cardMachineId||"")===String(cardMachineId||"")
+            && Number(previous.cardInstallments||0)===Number(isCard?cardInstallments:0)
+            && Math.abs(Number(previous.cardFeeRate||0)-Number(isCard?cardFeeRate:0))<0.001;
+          if(!same) throw new Error("Esta chave de liquidação já foi usada com dados diferentes. Reenvie a operação com uma nova tentativa.");
+          const account=await tx.account.findUnique({where:{id:accountId}});
+          return {settlement:previous,account,payment:null,movement:null,alreadyProcessed:true};
+        }
         const account=await tx.account.findUnique({where:{id:accountId}});
         if(!account) throw new Error("Conta não encontrada");
         const remaining=Math.max(0,Number(account.amount)-Number(account.paidAmount));
@@ -351,6 +368,7 @@ export async function POST(req:Request){
 
           const settlement=await tx.accountSettlement.create({
             data:{
+              idempotencyKey,
               accountId,
               amount,
               method:method.name,
@@ -405,12 +423,24 @@ export async function POST(req:Request){
             : null;
         if(!method||!method.active) throw new Error("Selecione uma forma de pagamento cadastrada e ativa para quitar a conta.");
         const settlement=await tx.accountSettlement.create({
-          data:{accountId,amount,method:method.name,methodId:method.id,cardMachineId:isCard?cardMachineId:undefined,cardInstallments:isCard?cardInstallments:undefined,cardFeeRate:isCard?cardFeeRate:undefined,cardFeeAmount:isCard?cardFeeAmount:undefined,cardNetAmount:isCard?cardNetAmount:undefined,reference:b.reference||undefined,notes:b.notes||undefined}
+          data:{idempotencyKey,accountId,amount,method:method.name,methodId:method.id,cardMachineId:isCard?cardMachineId:undefined,cardInstallments:isCard?cardInstallments:undefined,cardFeeRate:isCard?cardFeeRate:undefined,cardFeeAmount:isCard?cardFeeAmount:undefined,cardNetAmount:isCard?cardNetAmount:undefined,reference:b.reference||undefined,notes:b.notes||undefined}
         });
+        let movement:any=null;
+        if(method.isCash){
+          const session=await tx.cashSession.findFirst({where:{closedAt:null},orderBy:{openedAt:"desc"}});
+          if(!session) throw new Error("Não há caixa aberto para registrar esta liquidação em dinheiro.");
+          movement=await tx.cashMovement.create({data:{
+            sessionId:session.id,
+            kind:account.type==="RECEBER"?"ENTRADA":"SAIDA",
+            amount,
+            description:(account.type==="RECEBER"?"Recebimento: ":"Pagamento: ")+account.description,
+            referenceId:account.id
+          }});
+        }
         const paidAmount=Number(account.paidAmount)+amount;
         const updated=await tx.account.update({where:{id:accountId},data:{paidAmount,status:paidAmount+0.001>=Number(account.amount)?"PAGO":"PARCIAL"}});
         if(account.type==="PAGAR") await tx.accountingEvent.create({data:{eventType:"SUPPLIER_PAYMENT_MADE",sourceType:"AccountSettlement",sourceId:settlement.id,idempotencyKey:"SUPPLIER_PAYMENT_SETTLEMENT:"+settlement.id,payload:{amount,entryDate:settlement.paidAt.toISOString(),description:"Pagamento: "+account.description,accountId:account.id,settlementId:settlement.id,supplierId:account.supplierId,classification:account.classification||"OUTRA_OBRIGACAO",paymentMethod:method.name,paymentMethodName:method.name,paymentMethodId:method.id,method:method.name,cardFeeAmount:cardFeeAmount||0,cardNetAmount:cardNetAmount??amount}}});
-        return {settlement,account:updated};
+        return {settlement,account:updated,payment:null,movement,alreadyProcessed:false};
       });
       return NextResponse.json(result);
     }
@@ -439,5 +469,15 @@ export async function POST(req:Request){
       return NextResponse.json({session:updated,expected});
     }
     throw new Error("Ação financeira inválida");
-  }catch(error){return apiError(error,"Operação financeira não realizada.");}
+  }catch(error){
+    if(error instanceof Prisma.PrismaClientKnownRequestError && error.code==="P2002" && requestedIdempotencyKey){
+      try{
+        const existing=await db.accountSettlement.findUnique({where:{idempotencyKey:requestedIdempotencyKey}});
+        if(existing) return NextResponse.json({settlement:existing,alreadyProcessed:true});
+      }catch(reconcileError){
+        console.error(JSON.stringify({level:"error",event:"settlement_idempotency_reconciliation_failed",idempotencyKey:requestedIdempotencyKey,errorName:reconcileError instanceof Error?reconcileError.name:typeof reconcileError}));
+      }
+    }
+    return apiError(error,"Operação financeira não realizada.");
+  }
 }
