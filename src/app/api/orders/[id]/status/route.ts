@@ -94,9 +94,9 @@ export async function PATCH(req:Request,{params}:{params:Promise<{id:string}>}){
 
     return NextResponse.json(order);
   }catch(error){
-    return NextResponse.json({
-      error:"Não foi possível atualizar o pedido",
-      detail:String(error)
-    },{status:400});
+    if(error instanceof Error && (error.message==="UNAUTHORIZED" || error.message==="FORBIDDEN")){
+      return apiError(error,"Não foi possível atualizar o pedido.");
+    }
+    return NextResponse.json({error:"Não foi possível atualizar o pedido."},{status:400});
   }
 }
