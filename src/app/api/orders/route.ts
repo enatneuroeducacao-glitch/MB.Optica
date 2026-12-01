@@ -1,13 +1,12 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
 import {writeAudit} from "@/lib/audit";
-import {requireRole, requirePermission} from "@/lib/auth";
+import {requireRoleAndPermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
 
 export async function GET(){
   try{
-    await requireRole(["ADMIN","GERENTE","VENDEDOR","LABORATORIO"]);
-    await requirePermission("pedidos");
+    await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","LABORATORIO"], "pedidos");
     const data=await db.opticalOrder.findMany({
       include:{
         customer:true,
@@ -26,8 +25,7 @@ export async function GET(){
 
 export async function POST(req:Request){
   try{
-    const actor=await requireRole(["ADMIN","GERENTE","VENDEDOR","LABORATORIO"]);
-    await requirePermission("pedidos");
+    const actor=await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","LABORATORIO"], "pedidos");
     const b=await req.json();
     if(!b.customerId) throw new Error("customerId é obrigatório");
 
