@@ -1,0 +1,28 @@
+# Fontes e artefatos exclusivos do executável Windows / SQLite
+desktop/
+prisma/sqlite/
+deploy/local-optical/
+
+# Metadados e arquivos locais
+.git/
+.github/
+.vscode/
+.idea/
+node_modules/
+.next/
+coverage/
+dist/
+release/
+artifacts/
+
+# Segredos e bancos locais
+.env*
+*.exe
+*.msi
+*.msix
+*.zip
+*.db
+*.sqlite
+*.sqlite3
+*.log
+.DS_Store
