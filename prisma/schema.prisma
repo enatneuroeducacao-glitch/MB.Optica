@@ -946,3 +946,65 @@ sale Sale @relation(fields:[saleId],references:[id],onDelete:Restrict)
 @@unique([type,number])
 @@index([issuedAt])
 }
+
+model AccountingMapping {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
+  id String @id @default(cuid())
+  eventType String
+  paymentMethodId String?
+  debitAccountId String
+  creditAccountId String
+  active Boolean @default(true)
+  description String?
+  paymentMethod PaymentMethod? @relation(fields: [paymentMethodId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  debitAccount ChartOfAccount? @relation("AccountingMappingDebit", fields: [debitAccountId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  creditAccount ChartOfAccount? @relation("AccountingMappingCredit", fields: [creditAccountId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([eventType, paymentMethodId, debitAccountId, creditAccountId])
+  @@index([eventType, paymentMethodId, active])
+  @@unique([id, organizationId])
+}
+
+model ThirdPartyFrameIntake {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
+  id String @id @default(cuid())
+  customerName String
+  customerId String?
+  brand String?
+
+model FrameAdaptationOrder {
+  organizationId String? // Nullable during the additive multi-tenant rollout.
+  id String @id @default(cuid())
+  number Int @unique @default(autoincrement())
+  saleId String @unique
+  customerId String
+  prescriptionId String?
+  laboratory String?
+  oldFrameDescription String?
+  newFrameDescription String
+  lensSource String @default("CLIENTE")
+  prescriptionStatus String @default("SEM_RECEITA")
+  lensType String?
+  lensDegreeInfo String?
+  serviceType String @default("MONTAGEM_ADAPTACAO")
+  frameCondition String?
+  preexistingDamage String?
+  inspectionNotes String?
+  photoReferences String?
+  customerAcknowledged Boolean @default(false)
+  status String @default("AGUARDANDO_ENVIO")
+  dueDate DateTime?
+  sentAt DateTime?
+  receivedAt DateTime?
+  createdByUserId String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  sale Sale? @relation(fields: [saleId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  customer Customer? @relation(fields: [customerId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  prescription Prescription? @relation(fields: [prescriptionId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  @@index([status, createdAt])
+  @@index([customerId])
+  @@unique([id, organizationId])
+  @@unique([saleId, organizationId])
+}
