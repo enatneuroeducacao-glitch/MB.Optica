@@ -22,6 +22,12 @@ async function main() {
   assert(secret && secret.length >= 32, "AUTH_SECRET ausente");
 
   await api("/api/health");
+  const healthResponse = await fetch(base + "/api/health");
+  assert(healthResponse.status === 200, "public health endpoint must remain accessible");
+  assert(healthResponse.headers.get("x-content-type-options") === "nosniff", "security header X-Content-Type-Options is missing");
+  assert(healthResponse.headers.get("x-frame-options") === "DENY", "security header X-Frame-Options is missing");
+  assert(healthResponse.headers.get("referrer-policy") === "strict-origin-when-cross-origin", "security header Referrer-Policy is missing");
+  assert(healthResponse.headers.get("permissions-policy") === "camera=(), microphone=(), geolocation=()", "security header Permissions-Policy is missing");
 
   const privateApiChecks: Array<[string, string]> = [
     ["GET", "/api/sales"],

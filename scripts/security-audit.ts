@@ -43,9 +43,13 @@ const login=fs.readFileSync(path.join(root,"src/app/api/auth/login/route.ts"),"u
 assert(!login.includes('body.password === "admin"'), "temporary admin/admin login is still present");
 assert(!login.includes('identifier === "admin"'), "temporary admin identifier is still present");
 
-const middleware=fs.readFileSync(path.join(root,"middleware.ts"),"utf8");
+const middlewarePath=path.join(root,"src/middleware.ts");
+assert(fs.existsSync(middlewarePath), "middleware must live under src/ when the app uses src/app");
+assert(!fs.existsSync(path.join(root,"middleware.ts")), "root middleware must not shadow the src middleware");
+const middleware=fs.readFileSync(middlewarePath,"utf8");
 assert(middleware.includes("permissionForApi"), "middleware does not enforce API permissions");
 assert(middleware.includes("effectivePermissionFromToken"), "middleware does not evaluate session permissions");
+assert(middleware.includes('response.headers.set("X-Content-Type-Options", "nosniff")'), "middleware security headers are missing");
 
 const protectedRouteFiles = [
   "src/app/api/cash/close/route.ts",
