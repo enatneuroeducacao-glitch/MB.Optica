@@ -2,19 +2,25 @@ import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
 import {writeAudit} from "@/lib/audit";
 import {requireRole} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 
 export async function GET(){
-  const data=await db.opticalOrder.findMany({
-    include:{
-      customer:true,
-      prescription:true,
-      items:true,
-      events:{orderBy:{createdAt:"asc"}}
-    },
-    orderBy:{createdAt:"desc"},
-    take:100
-  });
-  return NextResponse.json(data);
+  try{
+    await requireRole(["ADMIN","GERENTE","VENDEDOR","LABORATORIO"]);
+    const data=await db.opticalOrder.findMany({
+      include:{
+        customer:true,
+        prescription:true,
+        items:true,
+        events:{orderBy:{createdAt:"asc"}}
+      },
+      orderBy:{createdAt:"desc"},
+      take:100
+    });
+    return NextResponse.json(data);
+  }catch(error){
+    return apiError(error,"Não foi possível carregar os pedidos ópticos.");
+  }
 }
 
 export async function POST(req:Request){
