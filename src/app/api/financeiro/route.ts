@@ -1,6 +1,6 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
-import {requireRole} from "@/lib/auth";
+import {requireRole, requirePermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
 
 const money=(v:any)=>Number(v||0);
@@ -67,6 +67,7 @@ const payrollDefaults=()=>({ownerName:"Moni Becker",ownerRole:"Proprietária / A
 export async function GET(){
   try{
     await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
+    await requirePermission("financeiro");
     const now=new Date();
     const localParts=new Intl.DateTimeFormat("en-CA",{timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(now);
     const localPart=(type:string)=>Number(localParts.find(part=>part.type===type)?.value||0);
