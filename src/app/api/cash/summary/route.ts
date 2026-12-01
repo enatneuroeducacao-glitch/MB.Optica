@@ -1,8 +1,12 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRole, requirePermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 
 export async function GET(){
   try{
+    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
+    await requirePermission("financeiro");
     const session=await db.cashSession.findFirst({
       where:{closedAt:null},
       orderBy:{openedAt:"desc"},
@@ -29,6 +33,6 @@ export async function GET(){
       movements:session.movements.map(m=>({id:m.id,date:m.createdAt,kind:m.kind,description:m.description,amount:Number(m.amount)}))
     });
   }catch(error){
-    return NextResponse.json({error:"Não foi possível montar a conferência do caixa",detail:String(error)},{status:500});
+    return apiError(error,"Não foi possível montar a conferência do caixa.");
   }
 }
