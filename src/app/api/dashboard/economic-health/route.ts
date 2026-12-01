@@ -160,7 +160,7 @@ export async function GET(){
       ]
     });
   }catch(error){
-    return NextResponse.json({error:"Não foi possível gerar o relatório de saúde econômica",detail:String(error)},{status:500});
+    return apiError(error,"Não foi possível gerar o relatório de saúde econômica.");
   }
 }
 
