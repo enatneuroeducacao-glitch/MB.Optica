@@ -3,6 +3,7 @@ import {Prisma} from "@prisma/client";
 import {db} from "@/lib/db";
 import {requireRoleAndPermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
+import {businessMonthKey} from "@/lib/business-time";
 
 const money=(v:any)=>Number(v||0);
 const DEFAULT_SALARY_RULES=[
@@ -98,7 +99,7 @@ export async function GET(){
     const monthlyMap=new Map<string,{month:string,revenue:number,sales:number}>();
     const addSale=(dateValue:any,revenue:number)=>{
       const d=new Date(dateValue); if(Number.isNaN(d.getTime())) return;
-      const key=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");
+      const key=businessMonthKey(d);
       const row=monthlyMap.get(key)||{month:key,revenue:0,sales:0}; row.revenue+=revenue; row.sales+=1; monthlyMap.set(key,row);
     };
     const aggregateMonths=new Set<string>();
@@ -118,14 +119,14 @@ export async function GET(){
       const p=r.payload||{}; if(p.cancelada) return;
       const dateValue=Number(p.data);
       const d=new Date(dateValue);
-      const month=Number.isNaN(d.getTime())?"":d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");
+      const month=Number.isNaN(d.getTime())?"":businessMonthKey(d);
       if(aggregateMonths.has(month)) return;
       const revenue=Object.values((p.valoresIDs||{}) as Record<string,unknown>).reduce((a:number,v)=>a+Number(v||0),0);
       if(revenue>0)addSale(dateValue,revenue);
     });
     sales.forEach((s:any)=>{
       const d=new Date(s.createdAt);
-      const month=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");
+      const month=businessMonthKey(d);
       if(!aggregateMonths.has(month))addSale(s.createdAt,money(s.total));
     });
     // During the additive tenant rollout organizationId is nullable on legacy rows.
@@ -139,9 +140,9 @@ export async function GET(){
     for(const payment of salePayments){const list=paymentsBySale.get(payment.saleId)||[];list.push({...payment,method:{name:methodNames.get(payment.methodId)||""}});paymentsBySale.set(payment.saleId,list);}
     const salesWithPayments=sales.map((sale:any)=>({...sale,payments:paymentsBySale.get(sale.id)||[]}));
     const closedMonths:number[]=[];
-    for(let i=1;i<=6;i++){const d=new Date(now.getFullYear(),now.getMonth()-i,1);const key=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");closedMonths.push(monthlyMap.get(key)?.revenue||0)}
+    for(let i=1;i<=6;i++){const d=new Date(Date.UTC(localYear,localMonth-1-i,1));const key=businessMonthKey(d);closedMonths.push(monthlyMap.get(key)?.revenue||0)}
     const average6=closedMonths.reduce((a,b)=>a+b,0)/6;
-    const currentKey=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0");
+    const currentKey=businessMonthKey(now);
     const currentRevenue=monthlyMap.get(currentKey)?.revenue||0;
     const rules=Array.isArray((settings as any).salaryRules)?(settings as any).salaryRules:DEFAULT_SALARY_RULES;
     const recommended=(rules.find((r:any)=>r.maxRevenue===null||average6<=Number(r.maxRevenue))||rules[rules.length-1]||DEFAULT_SALARY_RULES[0]);
