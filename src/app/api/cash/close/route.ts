@@ -1,14 +1,13 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
-import {requireRole, requirePermission} from "@/lib/auth";
+import {requireRoleAndPermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
 import {Prisma} from "@prisma/client";
 import {writeAudit} from "@/lib/audit";
 
 export async function POST(req:Request){
   try{
-    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
-    await requirePermission("financeiro");
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "financeiro");
     const b=await req.json().catch(()=>({}));
     if(b.closingCash===undefined||b.closingCash===null||String(b.closingCash).trim()==="") throw new Error("Informe o valor contado no fechamento do caixa");
     const countedCash=Number(b.closingCash);
