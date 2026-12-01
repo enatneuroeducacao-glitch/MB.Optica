@@ -1,13 +1,23 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRole, requirePermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 
 export async function GET(){
+  try{
+    await requireRole(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"]);
+    await requirePermission("vendas");
   const rows=await db.pixKey.findMany({where:{active:true},orderBy:{createdAt:"asc"}});
   return NextResponse.json(rows);
+  }catch(error){
+    return apiError(error,"Não foi possível consultar os dados solicitados.");
+  }
 }
 
 export async function POST(req:Request){
   try{
+    await requireRole(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"]);
+    await requirePermission("vendas");
     const b=await req.json();
     const type=String(b.type||"ALEATORIA").trim();
     const key=String(b.key||"").trim();
@@ -21,17 +31,19 @@ export async function POST(req:Request){
     }});
     return NextResponse.json(row,{status:201});
   }catch(error){
-    return NextResponse.json({error:"Não foi possível cadastrar a chave PIX",detail:String(error)},{status:400});
+    return apiError(error,"Não foi possível cadastrar a chave PIX.");
   }
 }
 
 export async function DELETE(req:Request){
   try{
+    await requireRole(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"]);
+    await requirePermission("vendas");
     const id=new URL(req.url).searchParams.get("id");
     if(!id) throw new Error("ID obrigatório");
     await db.pixKey.update({where:{id},data:{active:false}});
     return NextResponse.json({ok:true});
   }catch(error){
-    return NextResponse.json({error:"Não foi possível desativar a chave PIX",detail:String(error)},{status:400});
+    return apiError(error,"Não foi possível desativar a chave PIX.");
   }
 }
