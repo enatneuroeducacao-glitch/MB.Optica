@@ -1,5 +1,7 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRole} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 
 const startOfDay=(d:Date)=>{const x=new Date(d);x.setHours(0,0,0,0);return x};
 const num=(v:any)=>Number(v||0);
@@ -7,6 +9,7 @@ const outstanding=(rows:{amount:any;paidAmount:any}[])=>rows.reduce((s,r)=>s+Mat
 
 export async function GET(){
   try{
+    await requireRole(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO","LABORATORIO"]);
     const today=startOfDay(new Date());
     const tomorrow=new Date(today); tomorrow.setDate(tomorrow.getDate()+1);
     const [customers,products,orders,receivableRows,payableRows,sales,appointments,cashSessions,integratedProducts]=await Promise.all([
@@ -30,5 +33,5 @@ export async function GET(){
     const labRows=await db.opticalOrder.groupBy({by:["status"],where:{status:{in:["AGUARDANDO_LABORATORIO","EM_PRODUCAO","RECEBIDO","CONFERENCIA","RETORNO_GARANTIA","PRONTO"]}},_count:{_all:true}});
     const laboratory:Record<string,number>={}; labRows.forEach((r:any)=>{laboratory[r.status]=r._count._all});
     return NextResponse.json({customers,products:products.length,integratedProducts,orders:orders.length,receivables:outstanding(receivableRows),payables:outstanding(payableRows),salesToday,receivedToday,cashBalance,cashOpen:cashSessions.length>0,lowStock,zeroStock,overdue,appointmentsToday:appointments.length,appointments,recentOrders:orders,laboratory});
-  }catch(error){return NextResponse.json({error:"Não foi possível carregar o dashboard",detail:String(error)},{status:500})}
+  }catch(error){return apiError(error,"Não foi possível carregar o dashboard.");}
 }
