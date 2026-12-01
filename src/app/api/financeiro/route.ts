@@ -178,6 +178,7 @@ export async function GET(){
 
 export async function POST(req:Request){
   let requestedIdempotencyKey = "";
+  let requestedSettlementFingerprint = "";
   try{
     await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "financeiro");
     const b=await req.json();
@@ -306,6 +307,11 @@ export async function POST(req:Request){
       if(isCard&&(!cardMachineId||!Number.isInteger(cardInstallments)||cardInstallments<1||!Number.isFinite(cardFeeRate)||cardFeeRate<0||cardFeeRate>100))throw new Error("Dados do cartão inválidos: maquininha, parcelas e taxa de 0 a 100% são obrigatórios");
       if(isCard){const machine=await db.cardMachine.findUnique({where:{id:cardMachineId}});if(!machine||!machine.active)throw new Error("Maquininha inválida ou inativa")}
       const cardFeeAmount=isCard?Number((amount*cardFeeRate/100).toFixed(2)):null;const cardNetAmount=isCard?Number((amount-cardFeeAmount!).toFixed(2)):null;
+      requestedSettlementFingerprint=JSON.stringify({
+        accountId,amount,method:String(b.method||""),reference:String(b.reference||""),
+        cardMachineId:String(cardMachineId||""),cardInstallments:Number(isCard?cardInstallments:0),
+        cardFeeRate:Number(isCard?cardFeeRate:0)
+      });
 
       const result=await db.$transaction(async tx=>{
         const previous=await tx.accountSettlement.findUnique({where:{idempotencyKey}});
@@ -476,8 +482,13 @@ export async function POST(req:Request){
       try{
         const existing=await db.accountSettlement.findUnique({where:{idempotencyKey:requestedIdempotencyKey}});
         if(existing){
-          const body=await Promise.resolve(null);
-          return NextResponse.json({settlement:existing,alreadyProcessed:true});
+          const existingFingerprint=JSON.stringify({
+            accountId:existing.accountId,amount:Number(existing.amount),method:String(existing.method||""),
+            reference:String(existing.reference||""),cardMachineId:String(existing.cardMachineId||""),
+            cardInstallments:Number(existing.cardInstallments||0),cardFeeRate:Number(existing.cardFeeRate||0)
+          });
+          if(existingFingerprint===requestedSettlementFingerprint) return NextResponse.json({settlement:existing,alreadyProcessed:true});
+          return NextResponse.json({error:"Chave de idempotência já utilizada com dados diferentes."},{status:409});
         }
       }catch(reconcileError){
         console.error(JSON.stringify({level:"error",event:"settlement_idempotency_reconciliation_failed",idempotencyKey:requestedIdempotencyKey,errorName:reconcileError instanceof Error?reconcileError.name:typeof reconcileError}));
