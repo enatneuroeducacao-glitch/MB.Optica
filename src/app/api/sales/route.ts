@@ -385,6 +385,7 @@ export async function POST(req:Request){
 export async function GET(){
   try{
     await requireRole(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"]);
+    await requirePermission("vendas");
     const rows=await db.sale.findMany({
       orderBy:{createdAt:"desc"},
       take:100,
