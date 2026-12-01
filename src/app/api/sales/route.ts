@@ -5,6 +5,7 @@ import {Prisma} from "@prisma/client";
 import {writeAudit} from "@/lib/audit";
 import {requireRole} from "@/lib/auth";
 import {enqueueAccountingEvent} from "@/lib/accounting-events";
+import {apiError} from "@/lib/api-error";
 
 export async function POST(req:Request){
   try{
@@ -382,6 +383,7 @@ export async function POST(req:Request){
 
 export async function GET(){
   try{
+    await requireRole(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"]);
     const rows=await db.sale.findMany({
       orderBy:{createdAt:"desc"},
       take:100,
@@ -398,6 +400,6 @@ export async function GET(){
     });
     return NextResponse.json(rows);
   }catch(error){
-    return NextResponse.json({error:"Não foi possível carregar as vendas",detail:String(error)},{status:500});
+    return apiError(error,"Não foi possível carregar as vendas.");
   }
 }
