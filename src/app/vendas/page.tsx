@@ -2,6 +2,8 @@
 
 import {useEffect,useMemo,useState} from "react";
 import {useRealtimeRefresh} from "@/lib/use-realtime-refresh";
+import DocumentActions from "@/components/DocumentActions";
+import {buildSaleDocument,buildFrameAdaptationDocument} from "@/lib/documents";
 
 type Customer={id:string;name:string;cpfCnpj?:string|null};
 type Product={id:string;code:string;description:string;salePrice:number|string;cost:number|string};
@@ -14,74 +16,6 @@ type Sale=any;
 type SaleItemForm={id:string;productId:string;description:string;quantity:string;unitPrice:string;unitCost:string};
 
 const money=(v:any)=>Number(v||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
-function printFrameAdaptationSale(sale:any){
- const o=sale?.frameAdaptationOrder;
- if(!o){alert("Esta venda não possui uma ordem de montagem vinculada.");return}
- const esc=(v:any)=>String(v??"—").replace(/[&<>"]/g,x=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[x]!));
- const receipt=o.prescriptionStatus==="COM_RECEITA"?"Receita apresentada":o.prescriptionStatus==="DADOS_CLIENTE"?"Dados informados pelo cliente":"Sem receita apresentada";
- const source=o.lensSource==="LOJA"?"Lentes fornecidas pela loja":"Lentes pertencentes ao cliente";
- const service=o.serviceType==="MONTAGEM"?"Somente montagem":o.serviceType==="ADAPTACAO"?"Adaptação/transferência das lentes":"Montagem e adaptação das lentes";
- const frame=document.createElement("iframe");
- frame.title="Impressão da ordem de montagem";
- Object.assign(frame.style,{position:"fixed",left:"-10000px",top:"0",width:"210mm",height:"297mm",border:"0"});
- document.body.appendChild(frame);
- const w=frame.contentWindow,doc=frame.contentDocument;
- if(!w||!doc){frame.remove();alert("Não foi possível preparar a impressão.");return}
- doc.open();
- doc.write(`<!doctype html><html><head><title>OS-MONTAGEM-${esc(o.number)}_VENDA-${esc(sale.number)}</title><style>
- @page{size:A4 portrait;margin:12mm}*{box-sizing:border-box;print-color-adjust:exact;-webkit-print-color-adjust:exact}
- html,body{margin:0;padding:0;font-family:Arial,sans-serif;color:#111;font-size:10pt}
- .top{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #222;padding-bottom:8px;margin-bottom:12px}
- .brand{font-size:22px;font-weight:bold}.subtitle{font-size:9px;color:#555;margin-top:3px}
- .numbers{text-align:right;font-weight:bold;font-size:15px}.numbers small{display:block;font-size:11px;margin-top:5px}
- .section{border:1px solid #777;padding:10px;margin:9px 0;break-inside:avoid}.section h2{font-size:10px;text-transform:uppercase;margin:0 0 8px}
- .grid{display:grid;grid-template-columns:1fr 1fr;gap:7px}.field{border-bottom:1px solid #bbb;padding:5px;min-height:28px}.wide{grid-column:1/-1}
- .label{font-size:8px;color:#555;text-transform:uppercase;font-weight:bold}.value{margin-top:4px;white-space:pre-wrap;min-height:14px}
- .notice{font-size:9px;margin-top:7px}.sign{display:grid;grid-template-columns:1fr 1fr;gap:35px;margin-top:25px}.sign div{border-top:1px solid #222;text-align:center;padding-top:6px;font-size:9px}
- .footer{text-align:center;font-size:8px;margin-top:12px}
- </style></head><body>
- <div class="top"><div><div class="brand">MB ÓPTICA</div><div class="subtitle">Gestão inteligente · Ordem de serviço para montagem e adaptação</div></div><div class="numbers">OS-MONTAGEM Nº ${esc(o.number)}<small>VENDA Nº ${esc(sale.number)}</small></div></div>
- <div class="section"><h2>Identificação e controle interno</h2><div class="grid">
- <div class="field"><div class="label">Cliente</div><div class="value">${esc(sale.customer?.name)}</div></div>
- <div class="field"><div class="label">CPF/CNPJ</div><div class="value">${esc(sale.customer?.cpfCnpj)}</div></div>
- <div class="field"><div class="label">Telefone</div><div class="value">${esc(sale.customer?.phone)}</div></div>
- <div class="field"><div class="label">Data da venda / emissão</div><div class="value">${esc(new Date(sale.createdAt).toLocaleString("pt-BR"))}</div></div>
- <div class="field"><div class="label">Laboratório de destino</div><div class="value">${esc(o.laboratory)}</div></div>
- <div class="field"><div class="label">Vendedor responsável</div><div class="value">${esc(sale.seller?.name)}</div></div>
- </div></div>
- <div class="section"><h2>Armações</h2><div class="grid">
- <div class="field"><div class="label">Armação anterior do cliente</div><div class="value">${esc(o.oldFrameDescription||"Não informada")}</div></div>
- <div class="field"><div class="label">Armação nova vendida</div><div class="value">${esc(o.newFrameDescription)}</div></div>
- </div></div>
- <div class="section"><h2>Lentes e serviço solicitado</h2><div class="grid">
- <div class="field"><div class="label">Origem das lentes</div><div class="value">${esc(source)}</div></div>
- <div class="field"><div class="label">Receita</div><div class="value">${esc(receipt)}</div></div>
- <div class="field"><div class="label">Tipo de lente</div><div class="value">${esc(o.lensType)}</div></div>
- <div class="field"><div class="label">Grau / dados informados</div><div class="value">${esc(o.lensDegreeInfo)}</div></div>
- <div class="field wide"><div class="label">Serviço solicitado</div><div class="value">${esc(service)}</div></div>
- </div><div class="notice">A receita é opcional nesta modalidade. Informações ausentes não devem ser presumidas.</div></div>
- <div class="section"><h2>Condição do produto e observações</h2><div class="grid">
- <div class="field"><div class="label">Condição registrada</div><div class="value">${esc(o.frameCondition||"Não avaliada")}</div></div>
- <div class="field"><div class="label">Riscos e danos preexistentes</div><div class="value">${esc(o.preexistingDamage)}</div></div>
- <div class="field wide"><div class="label">Observações técnicas</div><div class="value">${esc(o.inspectionNotes)}</div></div>
- <div class="field wide"><div class="label">Referências/fotos</div><div class="value">${esc(o.photoReferences)}</div></div>
- </div></div>
- <div class="section"><h2>Controle de movimentação</h2><div class="grid">
- <div class="field"><div class="label">Data/hora do envio</div><div class="value">${esc(o.sentAt?new Date(o.sentAt).toLocaleString("pt-BR"):"A preencher")}</div></div>
- <div class="field"><div class="label">Data/hora do recebimento</div><div class="value">${esc(o.receivedAt?new Date(o.receivedAt).toLocaleString("pt-BR"):"A preencher")}</div></div>
- <div class="field"><div class="label">Cliente ciente da condição</div><div class="value">${o.customerAcknowledged?"Sim":"Não registrado"}</div></div>
- <div class="field"><div class="label">Status</div><div class="value">${esc(String(o.status||"").replaceAll("_"," "))}</div></div>
- </div></div>
- <div class="sign"><div>MB Óptica — responsável pelo envio/conferência</div><div>Laboratório — recebimento</div></div>
- <div class="footer">Controle interno: VENDA Nº ${esc(sale.number)} · OS-MONTAGEM Nº ${esc(o.number)} · Documento emitido em ${esc(new Date().toLocaleString("pt-BR"))}</div>
- </body></html>`);
- doc.close();
- w.onafterprint=()=>frame.remove();
- w.focus();
- w.print();
- window.setTimeout(()=>{if(frame.isConnected)frame.remove()},120000);
-}
-
 const dt=(v:any)=>v?new Date(v).toLocaleString("pt-BR"):"—";
 const crc16=(value:string)=>{let crc=0xffff;for(let i=0;i<value.length;i++){crc^=value.charCodeAt(i)<<8;for(let b=0;b<8;b++)crc=(crc&0x8000)?((crc<<1)^0x1021)&0xffff:(crc<<1)&0xffff}return crc.toString(16).toUpperCase().padStart(4,"0")};
 const tlv=(id:string,value:string)=>id+String(value.length).padStart(2,"0")+value;
@@ -155,7 +89,7 @@ export default function Vendas(){
  const previousMonthKey=monthKey(previousMonthDate);
  const monthLabel=new Intl.DateTimeFormat("pt-BR",{month:"long",year:"numeric",timeZone:"America/Sao_Paulo"}).format(now);
  const previousMonthLabel=new Intl.DateTimeFormat("pt-BR",{month:"long",year:"numeric",timeZone:"America/Sao_Paulo"}).format(previousMonthDate);
- const stats=useMemo(()=>{const monthSales=sales.filter(s=>!s.canceled&&monthKey(s.createdAt)===currentMonthKey);const previousSales=sales.filter(s=>!s.canceled&&monthKey(s.createdAt)===previousMonthKey);const gross=monthSales.reduce((sum,s)=>sum+Number(s.total||0),0);const previousGross=previousSales.reduce((sum,s)=>sum+Number(s.total||0),0);return {count:monthSales.length,gross,ticket:monthSales.length?gross/monthSales.length:0,previousCount:previousSales.length,previousGross}},[sales,currentMonthKey,previousMonthKey]);
+ const stats=useMemo(()=>{const monthSales=sales.filter(s=>!s.canceled&&monthKey(s.createdAt)===currentMonthKey);const previousSales=sales.filter(s=>{if(s.canceled||monthKey(s.createdAt)!==previousMonthKey)return false;const d=new Date(s.createdAt);return !(d.getUTCFullYear()===2026&&d.getUTCMonth()===9&&d.getUTCDate()<17)});const gross=monthSales.reduce((sum,s)=>sum+Number(s.total||0),0);const previousGross=previousSales.reduce((sum,s)=>sum+Number(s.total||0),0);return {count:monthSales.length,gross,ticket:monthSales.length?gross/monthSales.length:0,previousCount:previousSales.length,previousGross}},[sales,currentMonthKey,previousMonthKey]);
  const goalValue=adaptiveGoal?.target??monthlyGoal;
  const goalProgress=goalValue>0?Math.min(100,stats.gross/goalValue*100):0;
  const revenueChange=stats.previousGross>0?(stats.gross-stats.previousGross)/stats.previousGross*100:null;
@@ -190,6 +124,9 @@ if(form.paymentCondition==="CARTAO"){
  if(!Number.isFinite(Number(form.cardFeeRate))||Number(form.cardFeeRate)<0){setMsg("Informe uma taxa válida.");return}
  form.paymentMethodId=creditMethod.id;
 }
+if(["AVISTA","PIX"].includes(form.paymentCondition)&&!form.paymentMethodId){
+ setMsg("Selecione o meio de recebimento. Para receber depois, use Misto ou Crediário/Carnê.");return;
+}
 if(form.paymentCondition==="MISTO"){
  const validParts=paymentParts.filter(p=>Number(p.amount)>0);
  if(!validParts.length&&mixedReceivable<=0){setMsg("Informe pelo menos um pagamento ou saldo a receber.");return}
@@ -197,15 +134,17 @@ if(form.paymentCondition==="MISTO"){
  if(Math.abs(mixedPaid+mixedReceivable-total)>0.01){setMsg("A composição do pagamento não fecha o total da venda.");return}
  if(mixedReceivable>0&&!form.firstDueDate){setMsg("Informe a data para o saldo a receber.");return}
 }
-const r=await fetch("/api/sales",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({saleType:form.saleType,customerId:form.customerId,sellerId:user.id,orderId:form.orderId||undefined,discount:Number(form.discount),surcharge:Number(form.surcharge),notes:form.notes,paymentCondition:form.paymentCondition,installments,paymentMethodId:form.paymentMethodId||undefined,entryAmount:Number(form.entryAmount||0),pixPayload:pixCode||undefined,firstDueDate:form.firstDueDate,payments:form.paymentCondition==="MISTO"?paymentParts.filter(p=>Number(p.amount)>0).map(p=>({methodId:p.methodId,amount:Number(p.amount),reference:p.reference||undefined})):undefined,receivable:form.paymentCondition==="MISTO"&&mixedReceivable>0?{amount:mixedReceivable,dueDate:form.firstDueDate,methodId:form.paymentMethodId||undefined}:undefined,items:saleItems.map(item=>({productId:item.productId,description:item.description,quantity:Number(item.quantity),unitPrice:Number(item.unitPrice),unitCost:Number(item.unitCost||0)})),stock:saleItems.map(item=>({productId:item.productId,quantity:Number(item.quantity)})),frameAdaptation:form.saleType==="ARMACAO_ADAPTACAO"?frameAdaptation:undefined})});
+const r=await fetch("/api/sales",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({saleType:form.saleType,customerId:form.customerId,sellerId:user.id,orderId:form.orderId||undefined,discount:Number(form.discount),surcharge:Number(form.surcharge),notes:form.notes,paymentCondition:form.paymentCondition,installments,paymentMethodId:form.paymentMethodId||undefined,entryAmount:Number(form.entryAmount||0),pixPayload:pixCode||undefined,paymentReference:pixCode||undefined,cardMachineId:form.paymentCondition==="CARTAO"?form.cardMachineId:undefined,cardInstallments:form.paymentCondition==="CARTAO"?Number(form.cardInstallments):undefined,cardFeeRate:form.paymentCondition==="CARTAO"?Number(form.cardFeeRate):undefined,firstDueDate:form.firstDueDate,payments:form.paymentCondition==="MISTO"?paymentParts.filter(p=>Number(p.amount)>0).map(p=>({methodId:p.methodId,amount:Number(p.amount),reference:p.reference||undefined})):undefined,receivable:form.paymentCondition==="MISTO"&&mixedReceivable>0?{amount:mixedReceivable,dueDate:form.firstDueDate,methodId:form.paymentMethodId||undefined}:undefined,items:saleItems.map(item=>({productId:item.productId,description:item.description,quantity:Number(item.quantity),unitPrice:Number(item.unitPrice),unitCost:Number(item.unitCost||0)})),stock:saleItems.map(item=>({productId:item.productId,quantity:Number(item.quantity)})),frameAdaptation:form.saleType==="ARMACAO_ADAPTACAO"?frameAdaptation:undefined})});
 const d=await r.json();if(!r.ok){setMsg((d.error||"Erro")+(d.detail?" — "+d.detail:""));return}
-if(form.paymentCondition!=="CARNÊ"&&form.paymentMethodId){
-const pr=await fetch("/api/payments",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({saleId:d.id,methodId:form.paymentMethodId,amount:total,reference:pixCode||undefined,cardMachineId:form.paymentCondition==="CARTAO"?form.cardMachineId:undefined,cardInstallments:form.paymentCondition==="CARTAO"?Number(form.cardInstallments):undefined,cardFeeRate:form.paymentCondition==="CARTAO"?Number(form.cardFeeRate):undefined})});
-const pd=await pr.json();if(!pr.ok)setMsg("Venda criada, mas o recebimento não foi registrado: "+(pd.detail||pd.error||"erro"));else setMsg("Venda #"+d.number+" registrada e recebida.");
-}else setMsg("Venda #"+d.number+" registrada.");
+const immediate=["AVISTA","PIX","CARTAO"].includes(form.paymentCondition);
+setMsg(immediate
+ ? "Venda #"+d.number+" registrada e recebimento integrado ao Financeiro."
+ : form.paymentCondition==="MISTO"
+   ? "Venda #"+d.number+" registrada. Pagamentos e saldo a receber vinculados ao Financeiro."
+   : "Venda #"+d.number+" registrada. Parcelas vinculadas ao Financeiro.");
 setOpen(false);
 setForm({saleType:"BALCAO",customerId:"",orderId:"",productId:"",quantity:"1",unitPrice:"",discount:"0",surcharge:"0",notes:"",paymentCondition:"AVISTA",paymentMethodId:"",installments:"2",entryAmount:"0",firstDueDate:new Date().toISOString().slice(0,10),pixPayload:"",cardMachineId:"",cardInstallments:"1",cardFeeRate:"1"});setSaleItems([]);setFrameAdaptation({oldFrameDescription:"",newFrameDescription:"",lensSource:"CLIENTE",prescriptionStatus:"SEM_RECEITA",lensType:"",lensDegreeInfo:"",serviceType:"MONTAGEM_ADAPTACAO",laboratory:"",frameCondition:"",preexistingDamage:"",inspectionNotes:"",photoReferences:"",customerAcknowledged:false});setCustomerQuery("");setProductQuery("");setPaymentParts([{id:crypto.randomUUID(),methodId:"",amount:"",reference:""}]);
-const refreshed=await fetch("/api/sales",{cache:"no-store"});const refreshedSales=await refreshed.json();if(Array.isArray(refreshedSales)){setSales(refreshedSales);const created=refreshedSales.find((s:any)=>s.id===d.id);if(created){setSelected(created);if(printOsAfterSave&&created.frameAdaptationOrder)printFrameAdaptationSale(created);else if(printOsAfterSave)setMsg("Venda registrada, mas a O.S. não veio vinculada na resposta. Atualize o histórico e tente imprimir novamente.");}}
+const refreshed=await fetch("/api/sales",{cache:"no-store"});const refreshedSales=await refreshed.json();if(Array.isArray(refreshedSales)){setSales(refreshedSales);const created=refreshedSales.find((s:any)=>s.id===d.id);if(created){setSelected(created);if(printOsAfterSave&&created.frameAdaptationOrder)setMsg("Venda registrada. A O.S. está disponível no painel da venda para visualizar ou salvar em PDF.");else if(printOsAfterSave)setMsg("Venda registrada, mas a O.S. não veio vinculada na resposta. Atualize o histórico e confira o pedido.");}}
 }; const startEdit=(sale:Sale)=>{setEditing(sale);setEditForm({discount:String(Number(sale.discount||0)),surcharge:String(Number(sale.surcharge||0)),notes:String(sale.notes||"")});setMsg("");}; const saveEdit=async(e:React.FormEvent)=>{e.preventDefault();if(!editing||savingEdit)return;setSavingEdit(true);try{const r=await fetch("/api/sales/"+encodeURIComponent(editing.id),{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({discount:Number(editForm.discount),surcharge:Number(editForm.surcharge),notes:editForm.notes})});const d=await r.json();if(!r.ok){setMsg((d.error||"Erro ao editar venda")+(d.detail?" — "+d.detail:""));return}setMsg("Venda #"+d.number+" atualizada. Histórico de pagamentos preservado. Saldo a receber: "+money(d.financialAdjustment?.receivableOpen||0)+". Reembolso pendente (se houver): "+money(d.financialAdjustment?.refundPending||0)+".");setEditing(null);await load();const refreshed=await fetch("/api/sales",{cache:"no-store"});const rows=await refreshed.json();if(Array.isArray(rows)){setSales(rows);const updated=rows.find((s:any)=>s.id===d.id);if(updated)setSelected(updated)}}catch(error){setMsg("Falha de comunicação ao editar a venda. Nenhuma confirmação foi recebida.")}finally{setSavingEdit(false)}}; const registerPayment=async(e:React.FormEvent)=>{e.preventDefault();if(!paying)return;const r=await fetch("/api/payments",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({saleId:paying.id,methodId:pay.methodId,amount:Number(pay.amount),reference:pay.reference||undefined})});const d=await r.json();if(!r.ok){setMsg((d.error||"Erro")+(d.detail?" — "+d.detail:""));return}setMsg("Pagamento registrado.");setPaying(null);setPay({methodId:"",amount:"",reference:"",cardMachineId:"",cardInstallments:"1",cardFeeRate:"1"});await load()};
  const openCash=async()=>{setMsg("");if(!openingReason){setMsg("Selecione o motivo da abertura.");return}if(openingReason==="OUTRO"&&!openingNotes.trim()){setMsg("Descreva o motivo da abertura.");return}const r=await fetch("/api/cash/session",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({openingCash:Number(opening||0),openingReason,notes:openingNotes.trim()})});const d=await r.json();if(!r.ok){setMsg((d.error||"Erro")+(d.detail?" — "+d.detail:""));return}setOpening("");setOpeningReason("INICIO_EXPEDIENTE");setOpeningNotes("");setMsg("Caixa aberto.");await load()}; const closeCash=async()=>{if(!cash)return;setClosingCash("");setClosingReason("FIM_EXPEDIENTE");setClosingNotes("");setCashSummary(null);setCashSummaryError("");setCashSummaryLoading(true);setCloseModal(true);try{const r=await fetch("/api/cash/summary",{cache:"no-store"});const d=await r.json();if(!r.ok)throw new Error(d.error||"Não foi possível carregar a conferência");setCashSummary(d)}catch(e){setCashSummaryError(e instanceof Error?e.message:"Erro ao carregar conferência")}finally{setCashSummaryLoading(false)}}; const submitCloseCash=async(e:React.FormEvent)=>{e.preventDefault();if(!cash)return;const counted=Number(closingCash.replace(",","."));if(!Number.isFinite(counted)||closingCash.trim()===""||counted<0){setMsg("Informe um valor contado válido para o fechamento.");return}if(!closingReason){setMsg("Selecione o motivo do fechamento.");return}if((closingReason==="DIVERGENCIA"||closingReason==="OUTRO")&&!closingNotes.trim()){setMsg("Descreva a divergência ou o motivo do fechamento.");return}const r=await fetch("/api/cash/close",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({closingCash:counted,closingReason,notes:closingNotes.trim()})});const d=await r.json();if(!r.ok){setMsg((d.error||"Erro")+(d.detail?" — "+d.detail:""));return}const diff=Number(d.difference||0);setCloseModal(false);setMsg("Caixa fechado. Saldo esperado: "+money(d.expected)+" · Contado: "+money(counted)+" · Diferença: "+money(diff));await load()};
  const cashMove=async(e:React.FormEvent)=>{e.preventDefault();const r=await fetch("/api/cash/movement",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(move)});const d=await r.json();if(!r.ok){setMsg((d.error||"Erro")+(d.detail?" — "+d.detail:""));return}setMove({kind:"SANGRIA",amount:"",description:""});setMsg("Movimentação registrada.");await load()};
@@ -413,10 +352,10 @@ const refreshed=await fetch("/api/sales",{cache:"no-store"});const refreshedSale
 
   <div className="toolbar sales-toolbar"><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar venda, cliente ou CPF/CNPJ..."/><select value={filter} onChange={e=>setFilter(e.target.value)}><option>TODAS</option><option>ABERTAS</option><option>PAGAS</option><option>CANCELADAS</option></select></div>
   <div className="panel"><div className="panel-heading"><div><h2>Histórico de vendas</h2><p>{filtered.length} venda(s) · últimos 100 registros</p></div></div><div className="table sales-table"><div className="row header"><span>Venda</span><span>Cliente</span><span>Itens</span><span>Total</span><span>Pago</span><span>Status</span></div>
-   {filtered.map(s=>{const paid=Number(s.payments?.filter((p:any)=>!p.reversedAt).reduce((a:number,p:any)=>a+Number(p.amount),0)||0);const status=s.canceled?"CANCELADA":paid>=Number(s.total)?"PAGA":paid?"PARCIAL":"ABERTA";return <div className="row sales-row" key={s.id} onClick={()=>setSelected(s)}><strong>#{s.number}</strong><span>{s.customer?.name||"—"}</span><span>{s.items?.length||0}</span><span>{money(s.total)}</span><span>{money(paid)}</span><span className={"sales-status "+status.toLowerCase()}>{status}</span>{s.frameAdaptationOrder&&<button type="button" className="link-button" onClick={e=>{e.stopPropagation();printFrameAdaptationSale(s)}}>🖨 Imprimir O.S. · Venda #{s.number}</button>}</div>})}
+   {filtered.map(s=>{const paid=Number(s.payments?.filter((p:any)=>!p.reversedAt).reduce((a:number,p:any)=>a+Number(p.amount),0)||0);const status=s.canceled?"CANCELADA":paid>=Number(s.total)?"PAGA":paid?"PARCIAL":"ABERTA";return <div className="row sales-row" key={s.id} onClick={()=>setSelected(s)}><strong>#{s.number}</strong><span>{s.customer?.name||"—"}</span><span>{s.items?.length||0}</span><span>{money(s.total)}</span><span>{money(paid)}</span><span className={"sales-status "+status.toLowerCase()}>{status}</span>{s.frameAdaptationOrder&&<span onClick={e=>e.stopPropagation()}><DocumentActions payload={() => buildFrameAdaptationDocument(s)} previewLabel={`Visualizar O.S. · Venda #${s.number}`} saveLabel="Salvar O.S. PDF" /></span>}</div>})}
    {!filtered.length&&<div style={{padding:24,textAlign:"center",color:"var(--muted)"}}>Nenhuma venda encontrada.</div>}</div></div>
 
-  {selected&&<div className="panel sales-detail"><div className="panel-heading"><div><span className="eyebrow">VENDA #{selected.number}</span><h2>{selected.customer?.name||"Venda"}</h2><p>{dt(selected.createdAt)} · {selected.saleType==="PEDIDO_OPTICO"?"Pedido óptico":selected.saleType==="ENCOMENDA"?"Encomenda":selected.saleType==="SERVICO"?"Serviço":selected.saleType==="PRODUTOS"?"Produtos":"Balcão"} · Vendedor: {selected.seller?.name||"—"}</p></div><div className="sales-actions">{!selected.canceled&&<button className="secondary" onClick={()=>startEdit(selected)}>✏️ Editar venda</button>}<button className="secondary" onClick={()=>setPaying(selected)}>Receber pagamento</button><button className="secondary" onClick={()=>printSale("CUPOM")}>🖨 Cupom não fiscal</button>{selected.frameAdaptationOrder&&<button className="secondary" onClick={()=>printFrameAdaptationSale(selected)}>🖨 Imprimir O.S. montagem · Venda #{selected.number}</button>}<button className="secondary" onClick={()=>printSale("RECIBO")}>🖨 Recibo</button><button className="secondary" onClick={()=>printSale("CARNE")}>🖨 Carnê</button><button className="secondary" onClick={()=>printSale("PROMISSORIA")}>🖨 Promissória</button><button className="secondary" onClick={()=>printSale("NF_PREPARO")}>🧾 Preparar NF</button>{selected.fiscalDocument&&<button className="secondary" onClick={()=>printSale("FISCAL")}>🖨 NF autorizada</button>}<button className="secondary" onClick={()=>setSelected(null)}>Fechar</button></div></div>
+  {selected&&<div className="panel sales-detail"><div className="panel-heading"><div><span className="eyebrow">VENDA #{selected.number}</span><h2>{selected.customer?.name||"Venda"}</h2><p>{dt(selected.createdAt)} · {selected.saleType==="PEDIDO_OPTICO"?"Pedido óptico":selected.saleType==="ENCOMENDA"?"Encomenda":selected.saleType==="SERVICO"?"Serviço":selected.saleType==="PRODUTOS"?"Produtos":"Balcão"} · Vendedor: {selected.seller?.name||"—"}</p></div><div className="sales-actions">{!selected.canceled&&<button className="secondary" onClick={()=>startEdit(selected)}>✏️ Editar venda</button>}<button className="secondary" onClick={()=>setPaying(selected)}>Receber pagamento</button><DocumentActions payload={() => buildSaleDocument(selected,"THERMAL_58MM","CUPOM NÃO FISCAL")} previewLabel="Visualizar cupom 58 mm" saveLabel="Salvar cupom PDF" /><DocumentActions payload={() => buildSaleDocument(selected,"A4","RECIBO")} previewLabel="Visualizar recibo A4" saveLabel="Salvar recibo PDF" />{selected.frameAdaptationOrder&&<><DocumentActions payload={() => buildFrameAdaptationDocument(selected)} /></>}<button className="secondary" onClick={()=>printSale("CARNE")}>🖨 Carnê</button><button className="secondary" onClick={()=>printSale("PROMISSORIA")}>🖨 Promissória</button><button className="secondary" onClick={()=>printSale("NF_PREPARO")}>🧾 Preparar NF</button>{selected.fiscalDocument&&<button className="secondary" onClick={()=>printSale("FISCAL")}>🖨 NF autorizada</button>}<button className="secondary" onClick={()=>setSelected(null)}>Fechar</button></div></div>
    <div className="sales-detail-grid"><div><h3>Itens</h3>{(selected.items||[]).map((i:any)=><div className="sales-line" key={i.id}><span>{i.description} × {Number(i.quantity)}</span><b>{money(i.total)}</b></div>)}</div><div><h3>Resumo</h3><div className="sales-line"><span>Subtotal</span><b>{money(selected.subtotal)}</b></div><div className="sales-line"><span>Desconto</span><b>- {money(selected.discount)}</b></div><div className="sales-line"><span>Acréscimo</span><b>+ {money(selected.surcharge)}</b></div><div className="sales-line total"><span>Total</span><b>{money(selected.total)}</b></div></div></div>
    <div className="sales-payment-history"><h3>Pagamentos</h3>{(selected.payments||[]).map((p:any)=><div className="sales-line" key={p.id}><span>{p.method?.name||"—"}{p.cardMachine?.name?" · "+p.cardMachine.name:""}{p.cardInstallments?" · "+p.cardInstallments+"x":""}{p.cardFeeRate!==null&&p.cardFeeRate!==undefined?" · taxa "+Number(p.cardFeeRate)+"%":""} · {dt(p.paidAt)}{p.reference?" · "+p.reference:""}</span><b>{money(p.amount)}</b></div>)}{!selected.payments?.length&&<span style={{color:"var(--muted)"}}>Nenhum pagamento registrado.</span>}</div>
   </div>}

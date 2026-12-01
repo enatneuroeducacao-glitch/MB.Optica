@@ -1,5 +1,7 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRoleAndPermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 
 const num=(value:any)=>Number(value||0);
 const money=(value:number)=>Math.round(value*100)/100;
@@ -40,6 +42,7 @@ const stockQuantity=(product:any)=>{
 
 export async function GET(){
   try{
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "relatorios");
     const now=new Date();
     const today=startOfDay(now);
     const tomorrow=new Date(today);
@@ -73,6 +76,7 @@ export async function GET(){
       db.sale.findMany({
         where:{canceled:false,createdAt:{gte:previousMonthStart,lt:monthStart}},
         select:{
+          createdAt:true,
           total:true,
           discount:true,
           surcharge:true,
@@ -139,8 +143,13 @@ export async function GET(){
     const grossSalesBeforeDiscount=sales.reduce((sum,sale)=>sum+(sale.items||[]).reduce((lineSum,item)=>lineSum+num(item.total),0)+num(sale.surcharge),0);
     const discountPercent=grossSalesBeforeDiscount>0?(discountTotal/grossSalesBeforeDiscount)*100:0;
 
-    const previousTotal=previousMonthSales.reduce((sum,sale)=>sum+num(sale.total),0);
-    const previousCost=previousMonthSales.reduce(
+    // Em outubro/2026, considerar somente o intervalo integrado e validado: 17 a 31/10.
+    const validPreviousMonthSales=previousMonthSales.filter(sale=>{
+      const date=new Date(sale.createdAt);
+      return !(date.getUTCFullYear()===2026&&date.getUTCMonth()===9&&date.getUTCDate()<17);
+    });
+    const previousTotal=validPreviousMonthSales.reduce((sum,sale)=>sum+num(sale.total),0);
+    const previousCost=validPreviousMonthSales.reduce(
       (sum,sale)=>sum+(sale.items||[]).reduce(
         (lineSum,item)=>lineSum+num(item.unitCost)*num(item.quantity),
         0
@@ -148,7 +157,7 @@ export async function GET(){
       0
     );
     const previousMargin=previousTotal-previousCost;
-    const previousDiscountTotal=previousMonthSales.reduce((sum,sale)=>sum+num(sale.discount),0);
+    const previousDiscountTotal=validPreviousMonthSales.reduce((sum,sale)=>sum+num(sale.discount),0);
     const previousMarginPercent=previousTotal>0?(previousMargin/previousTotal)*100:0;
     const marginVariationPoints=grossMarginPercent-previousMarginPercent;
     const marginVariationPercent=previousMarginPercent!==0?(marginVariationPoints/Math.abs(previousMarginPercent))*100:null;
@@ -794,9 +803,6 @@ export async function GET(){
       alertas:[...delinquencyAlerts,...alerts]
     });
   }catch(error){
-    return NextResponse.json(
-      {error:"Não foi possível gerar os indicadores gerenciais",detail:String(error)},
-      {status:500}
-    );
+    return apiError(error,"Não foi possível gerar os indicadores gerenciais.");
   }
 }

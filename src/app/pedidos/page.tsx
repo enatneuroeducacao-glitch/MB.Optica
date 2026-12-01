@@ -2,6 +2,8 @@
 
 import {useEffect,useMemo,useState} from "react";
 import {StatusBadge} from "@/components/StatusBadge";
+import DocumentActions from "@/components/DocumentActions";
+import {buildOpticalOrderDocument} from "@/lib/documents";
 
 type Customer={id:string;name:string;cpfCnpj?:string|null;phone?:string|null;email?:string|null};
 type Prescription={
@@ -326,7 +328,7 @@ export default function Pedidos(){
   {selected&&<div className="panel" style={{padding:20,marginTop:12}}>
    <div className="panel-heading" style={{padding:0,marginBottom:12}}>
     <div><span className="eyebrow">PEDIDO #{selected.number}</span><h2>{selected.customer?.name}</h2><p>{selected.laboratory||"Laboratório não informado"} · Entrega: {dateBR(selected.dueDate)}</p></div>
-    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="secondary" onClick={()=>printLabAndOS(selected)}>🖨 Laboratório + O.S.</button>{!["ENTREGUE","CANCELADO","DEVOLVIDO"].includes(selected.status)&&<button className="secondary" onClick={()=>openEdit(selected)}>Editar</button>}{!["ENTREGUE","CANCELADO","DEVOLVIDO"].includes(selected.status)&&<button className="secondary" onClick={()=>removeOrder(selected)}>Excluir</button>}<button className="secondary" onClick={()=>setSelected(null)}>Fechar</button></div>
+    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button className="secondary" onClick={()=>printLabAndOS(selected)}>🖨 Laboratório + O.S.</button><DocumentActions payload={() => buildOpticalOrderDocument(selected)} />{!["ENTREGUE","CANCELADO","DEVOLVIDO"].includes(selected.status)&&<button className="secondary" onClick={()=>openEdit(selected)}>Editar</button>}{!["ENTREGUE","CANCELADO","DEVOLVIDO"].includes(selected.status)&&<button className="secondary" onClick={()=>removeOrder(selected)}>Excluir</button>}<button className="secondary" onClick={()=>setSelected(null)}>Fechar</button></div>
    </div>
    <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8,marginBottom:12}}>
     <div className="panel" style={{padding:10}}><small>Status</small><div><StatusBadge status={selected.status}/></div></div>

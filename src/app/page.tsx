@@ -25,7 +25,7 @@ export default function Dashboard(){
  const loadManagement=async()=>{try{const r=await fetch("/api/gestao/indicadores",{cache:"no-store"});if(r.ok)setManagement(await r.json())}catch{}};
 
  useEffect(()=>{load();loadManagement()},[]);
- useRealtimeRefresh(()=>{load();loadManagement()},15000);
+ useRealtimeRefresh(async()=>{await Promise.all([load(),loadManagement()])},30000);
  return <section className="page">
   <div className="page-heading dashboard-header"><div><span className="eyebrow">MB ÓPTICA</span><h1>Centro de controle</h1><p>Visão operacional atualizada a partir do banco de dados.</p></div><nav className="dashboard-actions"><a className="primary" href="/vendas">+ Nova venda</a><a className="secondary" href="/clientes">+ Novo cliente</a><a className="secondary" href="/pedidos">+ Novo pedido</a><a className="secondary" href="/agenda">Agenda</a><a className="secondary" href="/relatorios">Relatórios</a></nav></div>
   {error&&<div className="panel"><strong>Dashboard indisponível</strong><p>{error}</p></div>}

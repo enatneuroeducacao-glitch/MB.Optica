@@ -1,5 +1,7 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRoleAndPermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 
 const money=(v:any)=>Number(v||0);
 const DEFAULT_SALARY_RULES=[
@@ -64,7 +66,17 @@ const payrollDefaults=()=>({ownerName:"Moni Becker",ownerRole:"Proprietária / A
 
 export async function GET(){
   try{
-    const [accounts,sales,openCash,methods,payrollSettings,fiscalConfig,payrollRecords,legacySales,legacyAggregates]=await Promise.all([
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "financeiro");
+    const now=new Date();
+    const localParts=new Intl.DateTimeFormat("en-CA",{timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(now);
+    const localPart=(type:string)=>Number(localParts.find(part=>part.type===type)?.value||0);
+    const localYear=localPart("year"),localMonth=localPart("month"),localDay=localPart("day");
+    // São Paulo uses UTC-3. These boundaries match the month shown in the Vendas tab.
+    const monthStart=new Date(Date.UTC(localYear,localMonth-1,1,3));
+    const nextMonthStart=new Date(Date.UTC(localYear,localMonth,1,3));
+    const todayStart=new Date(Date.UTC(localYear,localMonth-1,localDay,3));
+    const tomorrowStart=new Date(todayStart.getTime()+24*60*60*1000);
+    const [accounts,sales,monthlySalesAggregate,todayPayments,allReceivedPayments,openCash,methods,payrollSettings,fiscalConfig,payrollRecords,legacySales,legacyAggregates]=await Promise.all([
       db.account.findMany({orderBy:{dueDate:"asc"},take:200,include:{customer:{select:{id:true,name:true}},supplier:{select:{id:true,name:true}},sale:{select:{number:true}},settlements:{orderBy:{paidAt:"desc"},include:{paymentMethod:{select:{name:true}}}}}}),
       db.sale.findMany({where:{canceled:false},orderBy:{createdAt:"desc"},take:100,include:{customer:{select:{name:true}}}}),
       db.cashSession.findFirst({where:{closedAt:null},orderBy:{openedAt:"desc"},include:{movements:{orderBy:{createdAt:"desc"},take:100}}}),
@@ -162,6 +174,7 @@ export async function GET(){
 
 export async function POST(req:Request){
   try{
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "financeiro");
     const b=await req.json();
     if(b.action==="UPDATE_PAYROLL_SETTINGS"){
       const existing=await db.payrollSettings.findFirst({orderBy:{updatedAt:"desc"}});
@@ -299,10 +312,11 @@ export async function POST(req:Request){
           if(!sale||sale.canceled) throw new Error("Venda vinculada não encontrada ou cancelada");
 
           const methodName=String(b.method||"").trim();
+          const methodNames=[...new Set([methodName,methodName.toLowerCase(),methodName.toUpperCase()])].filter(Boolean);
           const method=b.methodId
             ? await tx.paymentMethod.findUnique({where:{id:String(b.methodId)}})
-            : methodName
-              ? await tx.paymentMethod.findFirst({where:{active:true,name:{equals:methodName,mode:"insensitive"}}})
+            : methodNames.length
+              ? await tx.paymentMethod.findFirst({where:{active:true,name:{in:methodNames}}})
               : null;
           if(!method||!method.active) throw new Error("Meio de recebimento inválido para a parcela");
 
@@ -381,10 +395,11 @@ export async function POST(req:Request){
         }
 
         const methodName=String(b.method||"").trim();
+        const methodNames=[...new Set([methodName,methodName.toLowerCase(),methodName.toUpperCase()])].filter(Boolean);
         const method=b.methodId
           ? await tx.paymentMethod.findUnique({where:{id:String(b.methodId)}})
-          : methodName
-            ? await tx.paymentMethod.findFirst({where:{active:true,name:{equals:methodName,mode:"insensitive"}}})
+          : methodNames.length
+            ? await tx.paymentMethod.findFirst({where:{active:true,name:{in:methodNames}}})
             : null;
         if(!method||!method.active) throw new Error("Selecione uma forma de pagamento cadastrada e ativa para quitar a conta.");
         const settlement=await tx.accountSettlement.create({
@@ -422,5 +437,5 @@ export async function POST(req:Request){
       return NextResponse.json({session:updated,expected});
     }
     throw new Error("Ação financeira inválida");
-  }catch(error){return NextResponse.json({error:"Operação financeira não realizada",detail:String(error)},{status:400})}
+  }catch(error){return apiError(error,"Operação financeira não realizada.");}
 }

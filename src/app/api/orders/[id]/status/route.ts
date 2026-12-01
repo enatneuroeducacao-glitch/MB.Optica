@@ -1,10 +1,13 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRoleAndPermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 import {OrderStatus} from "@prisma/client";
 import {writeAudit} from "@/lib/audit";
 
 export async function PATCH(req:Request,{params}:{params:Promise<{id:string}>}){
   try{
+    await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","LABORATORIO"], "pedidos");
     const {id}=await params;
     const b=await req.json();
 
@@ -90,9 +93,9 @@ export async function PATCH(req:Request,{params}:{params:Promise<{id:string}>}){
 
     return NextResponse.json(order);
   }catch(error){
-    return NextResponse.json({
-      error:"Não foi possível atualizar o pedido",
-      detail:String(error)
-    },{status:400});
+    if(error instanceof Error && (error.message==="UNAUTHORIZED" || error.message==="FORBIDDEN")){
+      return apiError(error,"Não foi possível atualizar o pedido.");
+    }
+    return NextResponse.json({error:"Não foi possível atualizar o pedido."},{status:400});
   }
 }

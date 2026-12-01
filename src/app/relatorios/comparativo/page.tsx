@@ -26,7 +26,7 @@ export default function AnaliseComparativa() {
   const [history, setHistory] = useState<any>(null);
   const [legacy, setLegacy] = useState<any>(null);
   const [manual, setManual] = useState<any[]>([]);
-  const [source, setSource] = useState("beepstart");
+  const [source, setSource] = useState("integrado");
   const [period, setPeriod] = useState(6);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [loading, setLoading] = useState(true);
@@ -60,10 +60,22 @@ export default function AnaliseComparativa() {
     }));
     if (source === "operacional") return operationalRows;
     if (source === "manual") return manualRows;
-    return historicalRows;
+    if (source === "beepstart") return historicalRows;
+
+    // Modo integrado: preserva o histórico BeepStart e usa a operação MB
+    // somente nas competências posteriores à última competência histórica.
+    // Nunca soma fontes nem substitui meses já cobertos pelo backup.
+    const lastHistoricalMonth = historicalRows.reduce(
+      (latest, row) => row.month > latest ? row.month : latest,
+      ""
+    );
+    const operationalContinuation = operationalRows
+      .filter(row => !lastHistoricalMonth || row.month > lastHistoricalMonth)
+      .map(row => ({ ...row, origin: "MB Óptica — continuidade operacional" }));
+    return [...historicalRows, ...operationalContinuation];
   }, [operational, history, legacy, manual, source]);
 
-  const sourceLabel = source === "operacional" ? "Faturamento operacional MB Óptica" : source === "manual" ? "Lançamentos manuais" : "Histórico BeepStart";
+  const sourceLabel = source === "integrado" ? "Histórico BeepStart + continuidade operacional MB Óptica" : source === "operacional" ? "Faturamento operacional MB Óptica" : source === "manual" ? "Lançamentos manuais" : "Histórico BeepStart";
   const currentKey = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}`;
   const byMonth = useMemo(() => new Map<string, MonthRow>(sourceRows.map(r => [r.month, r] as [string, MonthRow])), [sourceRows]);
   const rows = useMemo(() => sourceRows.slice().sort((a,b) => a.month.localeCompare(b.month)), [sourceRows]);
@@ -79,12 +91,19 @@ export default function AnaliseComparativa() {
   const currentYearTotal = selectedYearRows.filter(r => !r.partial).reduce((s, r) => s + r.total, 0);
   const monthComparisons = selectedYearRows.map(r => {
     const prior = byMonth.get(`${activeYear - 1}-${r.month.slice(5, 7)}`);
-    const comparable = Boolean(prior && !prior.partial && !r.partial);
-    return { ...r, prior: comparable ? prior!.total : null, change: comparable ? pctChange(r.total, prior!.total) : null };
-  }).filter(r => r.observed && (r.total > 0 || (r.prior ?? 0) > 0));
+    const priorObserved = Boolean(prior?.observed);
+    const comparable = Boolean(priorObserved && !prior!.partial && !r.partial);
+    // Exibe o valor do ano anterior mesmo quando o ano-base atual é parcial.
+    // A variação percentual só é calculada quando ambos os meses estão completos.
+    return {
+      ...r,
+      prior: priorObserved ? { total: prior!.total, partial: Boolean(prior!.partial) } : null,
+      change: comparable ? pctChange(r.total, prior!.total) : null
+    };
+  }).filter(r => r.observed && (r.total > 0 || (r.prior?.total ?? 0) > 0));
   const comparableMonths = monthComparisons.filter(r => r.change !== null);
   const currentComparableTotal = comparableMonths.reduce((s, r) => s + r.total, 0);
-  const previousComparableTotal = comparableMonths.reduce((s, r) => s + (r.prior || 0), 0);
+  const previousComparableTotal = comparableMonths.reduce((s, r) => s + (r.prior?.total ?? 0), 0);
   const annualGrowth = pctChange(currentComparableTotal, previousComparableTotal);
   const improved = comparableMonths.filter(r => r.change !== null && r.change! > 0);
   const declined = comparableMonths.filter(r => r.change !== null && r.change! < 0);
@@ -93,7 +112,9 @@ export default function AnaliseComparativa() {
     const month = String(index + 1).padStart(2, "0");
     return { month, values: yearsAscending.map(year => {
       const row = byMonth.get(`${year}-${month}`);
-      return row && !row.partial ? row.total : null;
+      // Exibe qualquer competência observada, inclusive mês parcial.
+      // O asterisco na tabela sinaliza que o período ainda não está fechado.
+      return row && row.observed ? { total: row.total, partial: Boolean(row.partial) } : null;
     }) };
   });
   const annualTotals = useMemo(() => years.slice().reverse().map(year => {
@@ -146,7 +167,7 @@ export default function AnaliseComparativa() {
         <div><span className="eyebrow">INTELIGÊNCIA GERENCIAL</span><h1>Análise comparativa</h1><p>Desempenho mensal, evolução histórica, comparação anual e projeção de faturamento.</p><p><b>Fonte selecionada:</b> {sourceLabel}. As fontes não são somadas entre si.</p></div>
         <div className="cmp-controls">
           <label style={{fontSize:10,color:"var(--muted)"}}>Fonte dos dados</label>
-          <select value={source} onChange={e => setSource(e.target.value)}><option value="beepstart">Histórico BeepStart</option><option value="operacional">Operacional MB Óptica</option><option value="manual">Lançamentos manuais</option></select>
+          <select value={source} onChange={e => setSource(e.target.value)}><option value="integrado">Histórico + operação atual</option><option value="beepstart">Somente histórico BeepStart</option><option value="operacional">Somente operacional MB Óptica</option><option value="manual">Lançamentos manuais</option></select>
           <label style={{fontSize:10,color:"var(--muted)"}}>Janela recente</label>
           <select value={period} onChange={e => setPeriod(Number(e.target.value))}><option value={6}>Últimos 6 meses</option><option value={12}>Últimos 12 meses</option><option value={24}>Últimos 24 meses</option></select>
           <label style={{fontSize:10,color:"var(--muted)"}}>Ano-base</label>
@@ -165,8 +186,9 @@ export default function AnaliseComparativa() {
       <div className="cmp-panels">
         <div className="cmp-panel">
           <h2>Comparação dos últimos {period} meses</h2><p>Faturamento por competência. “Sem registro” é diferente de faturamento efetivamente igual a zero; o mês atual pode estar parcial.</p>
-          <div className="cmp-chart">{chartRows.map(r => <div className="cmp-chart-row" key={r.month}><span>{monthName(r.month, true)} <small>{r.month.slice(0,4)}</small></span><div className="cmp-track"><div className="cmp-bar" style={{ width: `${Math.max(r.total > 0 ? 1 : 0, r.total / chartMax * 100)}%` }} /></div><span className="cmp-value">{r.observed ? money(r.total) : "Sem registro"}</span></div>)}</div>
+          <div className="cmp-chart">{chartRows.map(r => <div className="cmp-chart-row" key={r.month}><span>{monthName(r.month, true)} <small>{r.month.slice(0,4)}</small><small style={{display:"block",fontSize:8,color:"var(--muted)"}}>{r.origin || sourceLabel}</small></span><div className="cmp-track"><div className="cmp-bar" style={{ width: `${Math.max(r.total > 0 ? 1 : 0, r.total / chartMax * 100)}%` }} /></div><span className="cmp-value">{r.observed ? money(r.total) : "Sem registro"}</span></div>)}</div>
           <div className="cmp-source"><span>Dados operacionais</span><span>Histórico BeepStart</span><span>Lançamentos manuais</span></div>
+          {source === "integrado" && <p className="cmp-note">Modo integrado sem duplicidade: o histórico BeepStart é mantido até sua última competência disponível; depois, o painel apresenta os meses da operação MB Óptica. As fontes não são somadas. Cada competência mantém sua origem.</p>}
         </div>
         <div className="cmp-panel">
           <h2>Comparação entre anos</h2><p>Totais das competências registradas por ano. Ausência de competência não é interpretada como faturamento zero.</p>
@@ -178,14 +200,15 @@ export default function AnaliseComparativa() {
       <div className="cmp-panel" style={{ marginBottom: 14 }}>
         <h2>Comparação da mesma competência entre todos os anos</h2><p>Leia cada linha horizontalmente para verificar como o mesmo mês se comportou ao longo da série histórica.</p>
         <div className="cmp-table-wrap"><table className="cmp-table"><thead><tr><th>Mês</th>{yearsAscending.map(y => <th key={y}>{y}</th>)}</tr></thead><tbody>
-          {monthMatrix.map(row => <tr key={row.month}><td>{new Intl.DateTimeFormat("pt-BR", { month: "long" }).format(new Date(2020, Number(row.month) - 1, 1))}</td>{row.values.map((value, i) => <td key={yearsAscending[i]}>{value === null ? "—" : money(value)}</td>)}</tr>)}
+          {monthMatrix.map(row => <tr key={row.month}><td>{new Intl.DateTimeFormat("pt-BR", { month: "long" }).format(new Date(2020, Number(row.month) - 1, 1))}</td>{row.values.map((value, i) => <td key={yearsAscending[i]}>{value === null ? "—" : <>{money(value.total)}{value.partial ? <sup title="Competência parcial / mês em andamento">*</sup> : null}</>}</td>)}</tr>)}
         </tbody></table></div>
+        <p className="cmp-note">* Competência parcial: o valor observado é exibido para transparência, mas não deve ser comparado como mês fechado. “—” indica ausência de registro na fonte selecionada.</p>
       </div>
 
       <div className="cmp-panel" style={{ marginBottom: 14 }}>
-        <h2>Mesmo mês, anos diferentes — {activeYear}</h2><p>Identifica quais competências cresceram ou recuaram em relação ao mesmo mês do ano anterior.</p>
+        <h2>Mesmo mês, anos diferentes — {activeYear}</h2><p>Exibe os valores registrados nos dois anos. A variação só é calculada quando ambas as competências estão completas; * identifica mês parcial.</p>
         <div className="cmp-table-wrap"><table className="cmp-table"><thead><tr><th>Mês</th><th>{activeYear - 1}</th><th>{activeYear}</th><th>Variação</th><th>Leitura</th></tr></thead><tbody>
-          {monthComparisons.map(r => <tr key={r.month}><td>{monthName(r.month)}</td><td>{r.prior === null ? "Sem base completa" : money(r.prior)}</td><td>{money(r.total)}</td><td className={r.change === null ? "cmp-neutral" : r.change >= 0 ? "cmp-up" : "cmp-down"}>{r.change === null ? "Sem base completa" : percent(r.change)}</td><td><span className="cmp-pill">{r.change === null ? "Sem comparação" : r.change > 0 ? "Evolução" : r.change < 0 ? "Regressão" : "Estável"}</span></td></tr>)}
+          {monthComparisons.map(r => <tr key={r.month}><td>{monthName(r.month)}</td><td>{r.prior === null ? "Sem registro" : <>{money(r.prior.total)}{r.prior.partial ? <sup title="Competência parcial">*</sup> : null}</>}</td><td>{money(r.total)}{r.partial ? <sup title="Competência parcial">*</sup> : null}</td><td className={r.change === null ? "cmp-neutral" : r.change >= 0 ? "cmp-up" : "cmp-down"}>{r.change === null ? "Sem comparação — competência parcial ou base ausente" : percent(r.change)}</td><td><span className="cmp-pill">{r.change === null ? "Sem comparação" : r.change > 0 ? "Evolução" : r.change < 0 ? "Regressão" : "Estável"}</span></td></tr>)}
           {!monthComparisons.length && <tr><td colSpan={5}>Ainda não existem competências suficientes para comparar este ano.</td></tr>}
         </tbody></table></div>
       </div>

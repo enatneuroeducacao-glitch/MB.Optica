@@ -7,14 +7,40 @@ type FrameRecord = {
   inspectionNotes?:string|null; photoReferences?:string|null; customerAcknowledged:boolean;
   status:string; createdAt:string; servicePrice?:string|number|null;
 };
+function printHtmlDocument(html:string){
+ const overlay=document.createElement("div");
+ overlay.setAttribute("role","dialog");
+ overlay.setAttribute("aria-modal","true");
+ overlay.setAttribute("aria-label","Visualização do documento para impressão");
+ overlay.style.cssText="position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,.72);display:flex;flex-direction:column;padding:16px;box-sizing:border-box";
+ const bar=document.createElement("div");
+ bar.style.cssText="display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:10px;background:#fff;border-radius:10px 10px 0 0";
+ const print=document.createElement("button");
+ print.type="button";print.textContent="Imprimir / Salvar PDF";
+ print.style.cssText="padding:10px 16px;border:1px solid #b68b48;border-radius:8px;background:#b68b48;color:#fff;font-weight:600;cursor:pointer";
+ const close=document.createElement("button");
+ close.type="button";close.textContent="Fechar";
+ close.style.cssText="padding:10px 16px;border:1px solid #ddd;border-radius:8px;background:#fff;color:#222;cursor:pointer";
+ const frame=document.createElement("iframe");
+ frame.title="Visualização do documento";
+ frame.srcdoc=html;
+ frame.style.cssText="flex:1;width:100%;min-height:0;border:0;background:#fff;border-radius:0 0 10px 10px";
+ const cleanup=()=>overlay.remove();
+ print.addEventListener("click",()=>{try{frame.contentWindow?.focus();frame.contentWindow?.print()}catch{alert("Não foi possível abrir a impressão. Feche a visualização e tente novamente.")}});
+ close.addEventListener("click",cleanup);
+ overlay.addEventListener("click",event=>{if(event.target===overlay)cleanup()});
+ bar.append(print,close);
+ overlay.append(bar,frame);
+ document.body.appendChild(overlay);
+}
+
 const statuses:Record<string,string>={RECEBIDA:"Recebida",EM_AVALIACAO:"Em avaliação",AGUARDANDO_CLIENTE:"Aguardando cliente",AUTORIZADA:"Autorizada",RECUSADA:"Recusada",CONCLUIDA:"Concluída"};
 
 
 function printBlankTerm(){
- const w=window.open("","_blank","width=900,height=700");
- if(!w){alert("Permita pop-ups para imprimir o termo.");return;}
+
  const html='<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Termo de ciência — armação de terceiros</title><style>body{font:13px Arial,sans-serif;color:#222;max-width:760px;margin:25px auto;line-height:1.45}h1{text-align:center;font-size:18px}h2{font-size:14px;margin:14px 0 6px}.line{display:inline-block;border-bottom:1px solid #222;min-width:180px;height:19px}.long{display:block;border-bottom:1px solid #222;height:24px;margin:5px 0}.box{border:1px solid #555;padding:9px;margin:8px 0}.sign{display:flex;gap:35px;margin-top:35px}.sign div{flex:1;border-top:1px solid #222;text-align:center;padding-top:5px}.checks{margin:8px 0}@media print{button{display:none}body{margin:12mm auto}}</style></head><body><h1>TERMO DE CIÊNCIA — ARMAÇÃO DE TERCEIROS</h1><p><b>MB Óptica</b></p><p>Data: ____/____/________ &nbsp; Cliente: <span class="line" style="min-width:440px"></span></p><p>CPF (opcional): <span class="line"></span> Telefone: <span class="line"></span></p><p>Marca: <span class="line"></span> Modelo: <span class="line"></span></p><p>Origem da armação: <span class="line" style="min-width:360px"></span></p><h2>1. CONDIÇÕES DA ARMAÇÃO NO RECEBIMENTO</h2><div class="box"><p class="checks">☐ Sem avarias aparentes &nbsp; ☐ Desgaste/folgas &nbsp; ☐ Trincas/danos &nbsp; ☐ Necessita avaliação</p><p>Avarias e observações identificadas:</p><div class="long"></div><div class="long"></div><p>Riscos e condições explicados ao cliente:</p><div class="long"></div></div><h2>2. CIÊNCIA SOBRE O SERVIÇO</h2><p>Declaro que fui informado(a) sobre as condições aparentes e os danos registrados acima, e que pude esclarecer minhas dúvidas. Estou ciente de que esta armação foi adquirida de terceiro e não foi comercializada pela MB Óptica.</p><p><b>Fui informado(a) de que a MB Óptica não realiza a montagem de lentes em armações adquiridas de terceiros.</b> Este termo registra as condições observadas e as informações prestadas; não constitui autorização para montagem nem exclui responsabilidades que a legislação atribua à ótica.</p><p>Eventuais questões de garantia da armação deverão ser encaminhadas ao vendedor ou fabricante responsável, conforme o caso, sem prejuízo dos direitos previstos em lei.</p><p>Observações adicionais:</p><div class="long"></div><div class="long"></div><div class="sign"><div>Assinatura do cliente</div><div>Responsável pelo atendimento — MB Óptica</div></div><p style="margin-top:20px;font-size:11px">Preencher à caneta no momento do atendimento. Entregar uma via ao cliente, se aplicável, e arquivar a via assinada conforme procedimento da loja.</p><button onclick="window.print()">Imprimir / Salvar em PDF</button></body></html>';
- w.document.open();w.document.write(html);w.document.close();w.onload=()=>w.print();
+ printHtmlDocument(html);
 }
 
 function printLabSheet(data:{customerName:string;customerId?:string|null;brand?:string|null;model?:string|null;source:string;purchaseDate?:string|null;condition:string;risks?:string|null;serviceRequested:string;inspectionNotes?:string|null;photoReferences?:string|null;servicePrice?:string|number|null;createdAt?:string;id?:string}){
@@ -23,8 +49,7 @@ function printLabSheet(data:{customerName:string;customerId?:string|null;brand?:
  const sourceLabels:Record<string,string>={MARKETPLACE:"Marketplace / plataforma",OUTRA_OTICA:"Outra ótica",PRESENTE:"Presente / terceiro",OUTRA:"Outra origem"};
  const conditionLabels:Record<string,string>={SEM_AVARIAS_APARENTES:"Sem avarias aparentes",DESGASTE:"Desgaste / folgas",TRINCA_OU_DANO:"Trinca ou dano identificado",AVALIACAO_NECESSARIA:"Necessita avaliação complementar"};
  const serviceLabels:Record<string,string>={MONTAGEM_DE_LENTES:"Montagem de lentes",AJUSTE:"Ajuste",REPARO:"Reparo",AVALIACAO:"Somente avaliação"};
- const w=window.open("","_blank","width=900,height=750");
- if(!w){alert("Permita pop-ups para imprimir a ficha de envio ao laboratório.");return;}
+
  const html='<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Ficha para laboratório — armação de terceiros</title><style>@page{size:A4 portrait;margin:10mm}*{box-sizing:border-box}html,body{width:100%;padding:0}body{font:11px Arial,sans-serif;color:#222;max-width:100%;margin:0;line-height:1.32}h1{text-align:center;font-size:17px;letter-spacing:.25px;margin:0 0 5px}h2{font-size:12px;margin:12px 0 6px;border-bottom:1px solid #999;padding-bottom:4px;color:#222}.sub{text-align:center;color:#555;margin:0 0 10px;font-size:10px}.box{border:1px solid #777;padding:9px;margin:7px 0}.row{display:flex;gap:18px;margin:7px 0}.row>div{flex:1;min-width:0}.label{font-size:9px;text-transform:uppercase;color:#555;font-weight:bold;letter-spacing:.15px}.value{font-weight:bold;min-height:16px;overflow-wrap:anywhere}.notes{white-space:pre-wrap;min-height:25px;overflow-wrap:anywhere}.notice{border:1px solid #333;padding:9px;font-weight:bold;margin:9px 0;line-height:1.35}.sign{display:flex;gap:24px;margin-top:22px;break-inside:avoid;page-break-inside:avoid}.sign div{flex:1;border-top:1px solid #222;text-align:center;padding-top:5px;font-size:10px}.small{font-size:8px;color:#555;margin:10px 0 0}p{margin:6px 0}.box p{margin:6px 0}.notice,.box,h1,h2{break-inside:avoid;page-break-inside:avoid}@media print{button{display:none}body{margin:0}}</style></head><body>'+
  '<h1>FICHA DE ENVIO AO LABORATÓRIO</h1><p class="sub">Armação de terceiro — inspeção e especificações registradas pela MB Óptica</p><p><b>MB Óptica | Gestão Inteligente</b><span style="float:right">Data: '+esc(date)+'</span></p>'+
  '<h2>1. Identificação do cliente e produto</h2><div class="box"><div class="row"><div><div class="label">Cliente</div><div class="value">'+esc(data.customerName)+'</div></div><div><div class="label">Identificador do cadastro</div><div class="value">'+esc(data.customerId)+'</div></div></div><div class="row"><div><div class="label">Marca</div><div class="value">'+esc(data.brand)+'</div></div><div><div class="label">Modelo</div><div class="value">'+esc(data.model)+'</div></div></div><div class="row"><div><div class="label">Origem informada</div><div class="value">'+esc(sourceLabels[data.source]||data.source)+'</div></div><div><div class="label">Data da compra (se informada)</div><div class="value">'+esc(data.purchaseDate?new Date(data.purchaseDate+"T12:00:00").toLocaleDateString("pt-BR"):"Não informada")+'</div></div></div></div>'+
@@ -32,19 +57,18 @@ function printLabSheet(data:{customerName:string;customerId?:string|null;brand?:
  '<div class="notice">ATENÇÃO AO LABORATÓRIO: a armação descrita nesta ficha é de terceiro, trazida pelo cliente, e não foi vendida pela MB Óptica. As informações acima representam apenas a inspeção visual e as especificações registradas na loja; não constituem garantia de integridade, compatibilidade ou viabilidade técnica do serviço.</div>'+
  '<h2>3. Ciência de recebimento pelo laboratório</h2><p>Esta ficha acompanha uma armação de propriedade do cliente, adquirida de terceiro e não comercializada pela MB Óptica. O estado descrito na seção 2 corresponde às condições observadas e registradas pela loja antes do envio.</p><p>O laboratório declara o recebimento da armação e deve conferir visualmente as condições em que ela chegou. Se notar dano adicional, divergência em relação ao registro, risco de quebra ou necessidade de serviço diferente do informado, deverá comunicar a MB Óptica antes de iniciar ou prosseguir com o serviço.</p><div class="box"><p><b>Condição da armação no recebimento pelo laboratório:</b></p><p>☐ Conforme descrito &nbsp; ☐ Com divergências / avarias adicionais</p><p><b>Observações do recebimento (se houver):</b></p><div style="height:32px;border-bottom:1px solid #aaa"></div><p><b>Laboratório / responsável pelo recebimento:</b> ______________________________</p><p><b>Data:</b> ____/____/________ &nbsp; <b>Hora:</b> ________</p></div>'+
  '<div class="sign"><div>Responsável pelo envio — MB Óptica</div><div>Recebimento — laboratório</div></div><p class="small">Registro interno: '+esc(data.id)+' · Documento de identificação da propriedade informada e das condições registradas no envio. Não representa solicitação de parecer técnico nem substitui a ordem de serviço aplicável.</p><button onclick="window.print()">Imprimir / Salvar em PDF</button></body></html>';
- w.document.open();w.document.write(html);w.document.close();w.onload=()=>w.print();
+ printHtmlDocument(html);
 }
 
 function printTerm(r:FrameRecord){
  const esc=(v:unknown)=>String(v??"—").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
  const date=new Date(r.createdAt).toLocaleDateString("pt-BR");
- const w=window.open("","_blank","width=900,height=700");
- if(!w){alert("Permita pop-ups para gerar o termo de impressão.");return;}
+
  const html='<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Termo de ciência — armação de terceiros</title><style>body{font:14px Arial,sans-serif;color:#222;max-width:800px;margin:40px auto;line-height:1.55}h1{text-align:center;font-size:20px}h2{font-size:16px;margin-top:24px}.box{border:1px solid #aaa;padding:12px;margin:10px 0}.sign{margin-top:55px;display:flex;gap:50px}.sign div{flex:1;border-top:1px solid #333;text-align:center;padding-top:8px}@media print{button{display:none}body{margin:15mm auto}}</style></head><body>'+
  '<h1>TERMO DE CIÊNCIA SOBRE CONDIÇÕES DE ARMAÇÃO DE TERCEIROS</h1><p><b>MB Óptica — Gestão inteligente</b></p><p>Data do registro: '+esc(date)+'</p><p>Cliente: <b>'+esc(r.customerName)+'</b></p><p>Marca: '+esc(r.brand||"Não informada")+' &nbsp; Modelo: '+esc(r.model||"Não informado")+'</p>'+
  '<h2>1. Condições observadas</h2><div class="box"><p><b>Condição no recebimento:</b> '+esc(r.condition.replaceAll("_"," "))+'</p><p><b>Inspeção e observações:</b> '+esc(r.inspectionNotes||"Nenhuma observação registrada.")+'</p><p><b>Riscos ou danos explicados:</b> '+esc(r.risks||"Nenhum risco específico registrado.")+'</p></div>'+
  '<h2>2. Ciência sobre o serviço</h2><p>Declaro que fui informado(a) sobre as condições aparentes da armação descrita neste termo e que pude esclarecer minhas dúvidas. Estou ciente de que a armação foi adquirida de terceiro e não foi vendida pela MB Óptica.</p><p>Fui informado(a) de que a <b>MB Óptica não realiza a montagem de lentes em armações adquiridas de terceiros</b>. Este documento registra as condições observadas e a informação prestada, não constitui autorização para montagem nem exclui responsabilidades que a legislação atribua à ótica.</p><p>Compreendo que eventuais pedidos de garantia relativos à armação devem ser encaminhados ao vendedor ou fabricante responsável, conforme o caso, sem prejuízo dos direitos previstos em lei.</p><div class="sign"><div>Assinatura do cliente</div><div>Responsável pelo atendimento — MB Óptica</div></div><p style="margin-top:35px">Documento gerado a partir do registro interno '+esc(r.id)+'.</p><button onclick="window.print()">Imprimir / Salvar em PDF</button></body></html>';
- w.document.open();w.document.write(html);w.document.close();w.onload=()=>w.print();
+ printHtmlDocument(html);
 }
 
 export default function ArmacoesTerceirosPage(){

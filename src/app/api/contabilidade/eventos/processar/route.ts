@@ -8,6 +8,50 @@ class AccountingEventValidationError extends Error {}
 
 const money = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
+function getSafeAccountingErrorDetails(error: unknown): Record<string, unknown> {
+  const details: Record<string, unknown> = {
+    name: error instanceof Error ? error.name : typeof error,
+  };
+
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    const safeMeta: Record<string, string | string[]> = {};
+    const allowedMetaKeys = ["modelName", "target", "field_name", "constraint", "relation_name", "column_name"];
+    for (const key of allowedMetaKeys) {
+      const value = error.meta?.[key];
+      if (typeof value === "string") safeMeta[key] = value.slice(0, 160);
+      else if (Array.isArray(value) && value.every((item) => typeof item === "string")) {
+        safeMeta[key] = value.slice(0, 12).map((item) => item.slice(0, 80));
+      }
+    }
+    details.prisma = {
+      code: error.code,
+      clientVersion: error.clientVersion,
+      ...(Object.keys(safeMeta).length ? { meta: safeMeta } : {}),
+    };
+  } else if (error instanceof Prisma.PrismaClientInitializationError) {
+    details.prisma = {
+      name: error.name,
+      errorCode: error.errorCode,
+      clientVersion: error.clientVersion,
+    };
+  } else if (error instanceof Prisma.PrismaClientValidationError) {
+    details.prisma = { name: error.name };
+  }
+
+  return details;
+}
+
+function logAccountingProcessingFailure(error: unknown, eventId: string, requestId: string | null) {
+  console.error(JSON.stringify({
+    level: "error",
+    event: "accounting_event_processing_failed",
+    route: "/api/contabilidade/eventos/processar",
+    eventId: eventId || null,
+    requestId,
+    ...getSafeAccountingErrorDetails(error),
+  }));
+}
+
 export async function POST(request: Request) {
   let requestedEventId = "";
   try {
@@ -22,7 +66,26 @@ export async function POST(request: Request) {
       if (!event) throw new AccountingEventValidationError("Evento contábil não encontrado.");
       if (event.status === "PROCESSADO" && event.entryId) {
         const existing = await tx.accountingEntry.findUnique({ where: { id: event.entryId }, include: { lines: true } });
-        return { alreadyProcessed: true, entry: existing };
+        if (existing && (existing.status === "ESTORNADO" || existing.reversedAt)) {
+          throw new AccountingEventValidationError("Este evento já foi contabilizado, mas seu lançamento foi estornado. Não é seguro reapresentá-lo como processado; revise o histórico contábil.");
+        }
+        if (existing) return { alreadyProcessed: true, entry: existing };
+      }
+      // Idempotency is checked before periods, mappings, or source reconstruction.
+      // A previous successful posting must remain safe to retry even if configuration later changes.
+      const existingByKey = await tx.accountingEntry.findUnique({
+        where: { originKey: event.idempotencyKey },
+        include: { lines: true },
+      });
+      if (existingByKey) {
+        if (existingByKey.status === "ESTORNADO" || existingByKey.reversedAt) {
+          throw new AccountingEventValidationError("Este evento possui um lançamento original já estornado. Não é seguro reprocessá-lo automaticamente; revise o histórico e gere um novo evento de origem após corrigir a operação.");
+        }
+        await tx.accountingEvent.update({
+          where: { id: event.id },
+          data: { status: "PROCESSADO", processedAt: new Date(), entryId: existingByKey.id, errorMessage: null },
+        });
+        return { alreadyProcessed: true, entry: existingByKey };
       }
       if (event.status === "PROCESSANDO") throw new AccountingEventValidationError("Evento já está em processamento; tente novamente em instantes.");
       if (!["SALE_RECOGNIZED", "PAYMENT_RECEIVED", "SALE_REFUNDED", "PAYMENT_REVERSED", "SUPPLIER_EXPENSE_RECOGNIZED", "SUPPLIER_PAYMENT_MADE", "SUPPLIER_EXPENSE_RECOGNIZED_MERCADORIA_REVENDA",
@@ -37,10 +100,15 @@ export async function POST(request: Request) {
       // Recupera os dados do pagamento operacional de origem, sem inventar valores nem criar outro recebimento.
       // Eventos antigos podem guardar o nome do meio de pagamento sem o ID.
       // Recupera o cadastro ativo pelo nome para permitir o mapeamento correto.
-      if (event.eventType === "SUPPLIER_PAYMENT_MADE" && !payload.paymentMethodId && typeof payload.paymentMethod === "string" && payload.paymentMethod.trim()) {
-        const sourceMethod = await tx.paymentMethod.findFirst({
-          where: { name: { equals: payload.paymentMethod.trim(), mode: "insensitive" }, active: true },
+      const paymentMethodName = typeof payload.paymentMethod === "string" ? payload.paymentMethod.trim() : "";
+      if (event.eventType === "SUPPLIER_PAYMENT_MADE" && !payload.paymentMethodId && paymentMethodName) {
+        const activeMethods = await tx.paymentMethod.findMany({
+          where: { active: true },
+          select: { id: true, name: true },
         });
+        const sourceMethod = activeMethods.find(
+          (method) => method.name.trim().toLocaleLowerCase("pt-BR") === paymentMethodName.toLocaleLowerCase("pt-BR")
+        );
         if (sourceMethod) {
           payload = { ...payload, paymentMethodId: sourceMethod.id, paymentMethodName: sourceMethod.name };
         }
@@ -76,7 +144,10 @@ export async function POST(request: Request) {
         const methodRecord = sourceSettlement?.paymentMethod?.active
           ? sourceSettlement.paymentMethod
           : legacyMethodName
-            ? await tx.paymentMethod.findFirst({ where: { name: { equals: legacyMethodName, mode: "insensitive" }, active: true } })
+            ? (await tx.paymentMethod.findMany({
+                where: { active: true },
+                select: { id: true, name: true, active: true, isCash: true },
+              })).find((method) => method.name.trim().toLocaleLowerCase("pt-BR") === legacyMethodName.toLocaleLowerCase("pt-BR")) ?? null
             : null;
         payload = {
           ...payload,
@@ -167,16 +238,6 @@ export async function POST(request: Request) {
           throw new AccountingEventValidationError("Para recebimento por cartão, configure débito em 1.1.03 — Valores a receber de cartões e crédito em 1.2 — Contas a receber de clientes. A taxa será reconhecida somente na liquidação da operadora.");
         }
       }
-      const existingByKey = await tx.accountingEntry.findUnique({ where: { originKey: event.idempotencyKey } });
-      if (existingByKey) {
-        // Never relink an event to an entry that has already been reversed.
-        // Reprocessing must not silently report a reversed entry as a valid accounting result.
-        if (existingByKey.status === "ESTORNADO" || existingByKey.reversedAt) {
-          throw new AccountingEventValidationError("Este evento possui um lançamento original já estornado. Não é seguro reprocessá-lo automaticamente; revise o histórico e gere um novo evento de origem após corrigir a operação.");
-        }
-        await tx.accountingEvent.update({ where: { id: event.id }, data: { status: "PROCESSADO", processedAt: new Date(), entryId: existingByKey.id, errorMessage: null } });
-        return { alreadyProcessed: true, entry: existingByKey };
-      }
       const entry = await tx.accountingEntry.create({
         data: {
           entryDate: sourceDate, competenceDate: sourceDate,
@@ -210,6 +271,31 @@ export async function POST(request: Request) {
       }
       return NextResponse.json({ error: error.message }, { status: 422 });
     }
+    logAccountingProcessingFailure(error, requestedEventId, request.headers.get("x-request-id"));
+
+    // A concurrent retry can win the unique originKey constraint. Reconcile only
+    // when the exact event's idempotency key already has a valid, non-reversed entry.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" && requestedEventId) {
+      try {
+        const event = await db.accountingEvent.findUnique({ where: { id: requestedEventId } });
+        const existingEntry = event
+          ? await db.accountingEntry.findUnique({
+              where: { originKey: event.idempotencyKey },
+              include: { lines: true },
+            })
+          : null;
+        if (existingEntry && existingEntry.status !== "ESTORNADO" && !existingEntry.reversedAt) {
+          await db.accountingEvent.update({
+            where: { id: requestedEventId },
+            data: { status: "PROCESSADO", processedAt: new Date(), entryId: existingEntry.id, errorMessage: null },
+          });
+          return NextResponse.json({ alreadyProcessed: true, entry: existingEntry }, { status: 200 });
+        }
+      } catch (reconciliationError) {
+        logAccountingProcessingFailure(reconciliationError, requestedEventId, request.headers.get("x-request-id"));
+      }
+    }
+
     return apiError(error, "Não foi possível processar o evento contábil.");
   }
 }

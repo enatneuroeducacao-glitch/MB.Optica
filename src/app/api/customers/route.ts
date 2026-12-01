@@ -29,10 +29,10 @@ export async function GET(req:Request){
       where:{
         organizationId:tenant.organizationId,
         ...(includeArchived?{}:{active:true}),
-        ...(q.length>=2?{OR:[
-          {name:{contains:q,mode:"insensitive"}},
-          {cpfCnpj:{contains:q,mode:"insensitive"}}
-        ]}:{}),
+        ...(searchTerms.length?{OR:searchTerms.flatMap(term=>[
+          {name:{contains:term}},
+          {cpfCnpj:{contains:term}}
+        ])}:{}),
       },
       orderBy:{name:"asc"},
       take:q.length>=2?50:500,
