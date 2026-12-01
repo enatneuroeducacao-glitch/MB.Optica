@@ -378,7 +378,10 @@ export async function POST(req:Request){
 
     return NextResponse.json({...result,siteSync:{queued:true}},{status:201});
   }catch(error){
-    return NextResponse.json({error:"Não foi possível registrar a venda",detail:String(error)},{status:400});
+    if(error instanceof Error && (error.message==="UNAUTHORIZED" || error.message==="FORBIDDEN")){
+      return apiError(error,"Não foi possível registrar a venda.");
+    }
+    return NextResponse.json({error:"Não foi possível registrar a venda."},{status:400});
   }
 }
 
