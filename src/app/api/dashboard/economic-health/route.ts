@@ -124,7 +124,7 @@ export async function GET(){
 
     return NextResponse.json({
       ok:true,
-      generatedAt:today.toISOString(),
+      generatedAt:new Date().toISOString(),
       period:"2026",
       operational:{
         cashBalance:money(cashBalance),
