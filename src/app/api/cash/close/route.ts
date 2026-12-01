@@ -1,10 +1,14 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRole, requirePermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 import {Prisma} from "@prisma/client";
 import {writeAudit} from "@/lib/audit";
 
 export async function POST(req:Request){
   try{
+    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
+    await requirePermission("financeiro");
     const b=await req.json().catch(()=>({}));
     if(b.closingCash===undefined||b.closingCash===null||String(b.closingCash).trim()==="") throw new Error("Informe o valor contado no fechamento do caixa");
     const countedCash=Number(b.closingCash);
@@ -39,6 +43,6 @@ export async function POST(req:Request){
     },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
     return NextResponse.json(result);
   }catch(error){
-    return NextResponse.json({error:"Não foi possível fechar o caixa",detail:String(error)},{status:400});
+    return apiError(error,"Não foi possível fechar o caixa.");
   }
 }
