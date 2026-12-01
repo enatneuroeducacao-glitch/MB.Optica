@@ -101,6 +101,7 @@ export async function middleware(request: NextRequest) {
   const role = typeof verified.payload.role === "string" ? verified.payload.role : "";
   if (pathname.startsWith("/api/")) {
       if (API_PUBLIC_AUTHENTICATED.has(pathname)) return response;
+      if (pathname.startsWith("/api/platform/")) return response;
       if (pathname === "/api/settings" && request.method === "GET") return response;
 
       if (!apiPathAllowed(role, pathname)) {
@@ -108,7 +109,10 @@ export async function middleware(request: NextRequest) {
       }
 
       const permission = permissionForApi(pathname);
-      if (permission && !effectivePermissionFromToken(role, verified.payload.permissions, permission)) {
+      if (!permission) {
+        return NextResponse.json({ error: "Rota sem classificação de acesso." }, { status: 403, headers: response.headers });
+      }
+      if (!effectivePermissionFromToken(role, verified.payload.permissions, permission)) {
         return NextResponse.json({ error: "Acesso bloqueado pela permissão individual deste usuário." }, { status: 403, headers: response.headers });
       }
 
