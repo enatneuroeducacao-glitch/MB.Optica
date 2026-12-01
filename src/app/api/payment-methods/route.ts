@@ -1,6 +1,6 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
-import {requireRole, requirePermission} from "@/lib/auth";
+import {requireRoleAndPermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
 import {writeAudit} from "@/lib/audit";
 
@@ -17,8 +17,7 @@ const toBoolean=(value:unknown,defaultValue:boolean)=>{
 
 export async function GET(){
   try{
-    await requireRole(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"]);
-    await requirePermission("vendas");
+    await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"], "vendas");
   const defaults=[
     {name:"PIX",isCash:false},
     {name:"Cartão de débito",isCash:false},
@@ -38,8 +37,7 @@ export async function GET(){
 
 export async function POST(req:Request){
   try{
-    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
-    await requirePermission("vendas");
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "vendas");
     const b=await req.json();
     const name=String(b.name||"").trim();
     if(!name) throw new Error("Nome do meio de pagamento é obrigatório");
