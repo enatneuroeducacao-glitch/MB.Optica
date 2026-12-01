@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { effectivePermissions, hasPermission, API_PERMISSIONS, API_PUBLIC_AUTHENTICATED } from "../src/lib/permissions";
+import { effectivePermissions, hasPermission, API_PERMISSIONS, API_PUBLIC_AUTHENTICATED, PAGE_PERMISSIONS, PERMISSION_GROUPS } from "../src/lib/permissions";
 
 const root=process.cwd();
 const assert=(condition:boolean,message:string)=>{if(!condition)throw new Error("SECURITY AUDIT FAILED: "+message)};
@@ -41,11 +41,40 @@ for (const route of platformGuardedRoutes) {
 }
 
 const apiRoot=path.join(root,"src/app/api");
+const missingPagePermissionGroups=[...new Set(Object.values(PAGE_PERMISSIONS).filter((key)=>!PERMISSION_GROUPS.includes(key)))];
+assert(missingPagePermissionGroups.length===0, "page permissions reference unknown groups: "+missingPagePermissionGroups.join(", "));
+
 const unmapped=walk(apiRoot).map(file=>{
   const rel=path.relative(apiRoot,path.dirname(file)).split(path.sep).filter(Boolean);
   return "/api/"+rel.join("/");
-}).filter(route=>!API_PUBLIC_AUTHENTICATED.has(route)&&!["/api/auth/login","/api/auth/logout","/api/auth/bootstrap","/api/health"].includes(route)&&!platformGuardedRoutes.includes(route)&&!Object.keys(API_PERMISSIONS).some(prefix=>route===prefix||route.startsWith(prefix+"/")));
+}).filter(route=>!API_PUBLIC_AUTHENTICATED.has(route)&&!["/api/auth/login","/api/auth/logout","/api/auth/bootstrap","/api/health","/api/health/ready"].includes(route)&&!platformGuardedRoutes.includes(route)&&!Object.keys(API_PERMISSIONS).some(prefix=>route===prefix||route.startsWith(prefix+"/")));
 assert(unmapped.length===0, "unmapped API routes: "+unmapped.join(", "));
+
+const additionalAuthenticatedRouteFiles = [
+  "src/app/api/agenda/birthdays/route.ts",
+  "src/app/api/assinatura/route.ts",
+  "src/app/api/card-machines/route.ts",
+  "src/app/api/contabilidade/eventos/processar/route.ts",
+  "src/app/api/contabilidade/lancamentos/route.ts",
+  "src/app/api/contabilidade/mapeamentos/route.ts",
+  "src/app/api/contabilidade/relatorios/route.ts",
+  "src/app/api/contabilidade/route.ts",
+  "src/app/api/entitlements/route.ts",
+  "src/app/api/fiscal/produtos/lote/route.ts",
+  "src/app/api/frame-adaptation-orders/route.ts",
+  "src/app/api/reports/monthly-target/route.ts",
+  "src/app/api/site/collections/route.ts",
+  "src/app/api/site/products/[id]/route.ts",
+  "src/app/api/site-sync/status/route.ts",
+  "src/app/api/third-party-frames/[id]/route.ts",
+  "src/app/api/third-party-frames/route.ts",
+];
+for (const file of additionalAuthenticatedRouteFiles) {
+  const source = fs.readFileSync(path.join(root, file), "utf8");
+  const handlers = [...source.matchAll(/export\s+async\s+function\s+(?:GET|POST|PUT|PATCH|DELETE)\s*\(/g)].length;
+  assert(handlers > 0, file + " has no HTTP handlers");
+  assert(/requireRole\s*\(|requireTenantRole\s*\(|requireUser\s*\(/.test(source), file + " must enforce authentication at the route");
+}
 
 const schema=fs.readFileSync(path.join(root,"prisma/schema.prisma"),"utf8");
 assert(/model StoreSettings[\s\S]*logoData String\?/.test(schema), "StoreSettings.logoData is not persisted in Prisma schema");
