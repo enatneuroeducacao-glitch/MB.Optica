@@ -972,6 +972,25 @@ model ThirdPartyFrameIntake {
   customerName String
   customerId String?
   brand String?
+  model String?
+  source String @default("MARKETPLACE")
+  purchaseDate DateTime?
+  condition String
+  risks String?
+  serviceRequested String
+  inspectionNotes String?
+  photoReferences String?
+  customerAcknowledged Boolean @default(false)
+  servicePrice Decimal? @db.Decimal(12,2)
+  status String @default("RECEBIDA")
+  createdByUserId String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  customer Customer? @relation(fields: [customerId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  @@index([status, createdAt])
+  @@index([customerId])
+  @@unique([id, organizationId])
+}
 
 model FrameAdaptationOrder {
   organizationId String? // Nullable during the additive multi-tenant rollout.
