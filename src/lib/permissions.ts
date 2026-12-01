@@ -36,7 +36,7 @@ export const API_PERMISSIONS: Record<string, string> = {
   "/api/appointments":"agenda",
   "/api/agenda/birthdays":"agenda",
   "/api/assinatura":"configuracoes",
-  "/api/card-machines":"financeiro",
+  "/api/card-machines":"vendas",
   "/api/contabilidade":"contabilidade",
   "/api/fiscal/produtos/lote":"produtos",
   "/api/frame-adaptation-orders":"pedidos",
@@ -75,17 +75,8 @@ export const API_PERMISSIONS: Record<string, string> = {
   "/api/fiscal/homologacao":"configuracoes",
   "/api/migration":"migracao",
   "/api/gestao/indicadores":"relatorios",
-  "/api/agenda/birthdays":"agenda",
-  "/api/assinatura":"configuracoes",
-  "/api/card-machines":"vendas",
-  "/api/contabilidade":"contabilidade",
-  "/api/fiscal/produtos/lote":"produtos",
-  "/api/frame-adaptation-orders":"pedidos",
   "/api/reports/monthly-target":"relatorios",
-  "/api/site/collections":"produtos",
-  "/api/site/products":"produtos",
-  "/api/site-sync/status":"produtos",
-  "/api/third-party-frames":"armacoesTerceiros",
+  "/api/site-sync/status":"configuracoes",
 };
 
 export const API_PUBLIC_AUTHENTICATED = new Set(["/api/health","/api/auth/me","/api/auth/change-password","/api/auth/forgot-password","/api/auth/reset-password","/api/branding","/api/version","/api/entitlements"]);
@@ -93,8 +84,8 @@ export const API_PUBLIC_AUTHENTICATED = new Set(["/api/health","/api/auth/me","/
 export const ROLE_API_PREFIXES: Record<string, string[]> = {
   ADMIN:["*"],
   GERENTE:["/api/auth/me","/api/messages","/api/messages/send","/api/dashboard","/api/appointments","/api/agenda/birthdays","/api/customers","/api/prescriptions","/api/products","/api/categories","/api/suppliers","/api/orders","/api/frame-adaptation-orders","/api/third-party-frames","/api/payment-methods","/api/card-machines","/api/payments","/api/pix-keys","/api/finance","/api/financeiro","/api/cash","/api/stock","/api/sales","/api/quotes","/api/relatorios","/api/reports","/api/gestao/indicadores","/api/site/collections","/api/site/products","/api/site-sync","/api/fiscal/produtos/lote","/api/audit","/api/users","/api/settings","/api/service-orders","/api/migration","/api/fiscal/configuracao","/api/fiscal/certificado/verificar","/api/fiscal/produtos/diagnostico","/api/fiscal/validacao/venda","/api/fiscal/homologacao"],
-  VENDEDOR:["/api/auth/me","/api/messages","/api/messages/send","/api/dashboard","/api/appointments","/api/agenda/birthdays","/api/customers","/api/prescriptions","/api/products","/api/categories","/api/orders","/api/third-party-frames","/api/payment-methods","/api/payments","/api/pix-keys","/api/sales","/api/quotes"],
-  FINANCEIRO:["/api/auth/me","/api/messages","/api/messages/send","/api/dashboard","/api/payment-methods","/api/payments","/api/pix-keys","/api/finance","/api/financeiro","/api/cash","/api/sales","/api/gestao/indicadores"],
+  VENDEDOR:["/api/auth/me","/api/messages","/api/messages/send","/api/dashboard","/api/appointments","/api/agenda/birthdays","/api/card-machines","/api/frame-adaptation-orders","/api/customers","/api/prescriptions","/api/products","/api/categories","/api/orders","/api/third-party-frames","/api/payment-methods","/api/payments","/api/pix-keys","/api/sales","/api/quotes"],
+  FINANCEIRO:["/api/auth/me","/api/messages","/api/messages/send","/api/dashboard","/api/card-machines","/api/payment-methods","/api/payments","/api/pix-keys","/api/finance","/api/financeiro","/api/cash","/api/sales","/api/gestao/indicadores"],
   LABORATORIO:["/api/auth/me","/api/messages","/api/messages/send","/api/dashboard","/api/customers","/api/prescriptions","/api/products","/api/categories","/api/orders","/api/frame-adaptation-orders","/api/third-party-frames","/api/stock"],
 };
 
@@ -132,5 +123,8 @@ export function effectivePermissions(role:string,explicit:unknown){
   }
   return Object.fromEntries(PERMISSION_GROUPS.map(key=>[key,base.has(key)]));
 }
-export function hasPermission(role:string,explicit:unknown,key:string){return effectivePermissions(role,explicit)[key]!==false;}
+export function hasPermission(role:string,explicit:unknown,key:string){
+  if(!PERMISSION_GROUPS.includes(key)) return false;
+  return effectivePermissions(role,explicit)[key] === true;
+}
 export function pathMatches(pathname:string,prefix:string){return pathname===prefix||pathname.startsWith(prefix+"/");}
