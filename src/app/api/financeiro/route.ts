@@ -433,11 +433,11 @@ export async function POST(req:Request){
         const settlement=await tx.accountSettlement.create({
           data:{idempotencyKey,accountId,amount,method:method.name,methodId:method.id,cardMachineId:isCard?cardMachineId:undefined,cardInstallments:isCard?cardInstallments:undefined,cardFeeRate:isCard?cardFeeRate:undefined,cardFeeAmount:isCard?cardFeeAmount:undefined,cardNetAmount:isCard?cardNetAmount:undefined,reference:b.reference||undefined,notes:b.notes||undefined}
         });
-        let movement:any=null;
+        let cashMovement:any=null;
         if(method.isCash){
           const session=await tx.cashSession.findFirst({where:{closedAt:null},orderBy:{openedAt:"desc"}});
           if(!session) throw new Error("Não há caixa aberto para registrar esta liquidação em dinheiro.");
-          movement=await tx.cashMovement.create({data:{
+          cashMovement=await tx.cashMovement.create({data:{
             sessionId:session.id,
             kind:account.type==="RECEBER"?"ENTRADA":"SAIDA",
             amount,
@@ -448,7 +448,7 @@ export async function POST(req:Request){
         const paidAmount=Number(account.paidAmount)+amount;
         const updated=await tx.account.update({where:{id:accountId},data:{paidAmount,status:paidAmount+0.001>=Number(account.amount)?"PAGO":"PARCIAL"}});
         if(account.type==="PAGAR") await tx.accountingEvent.create({data:{eventType:"SUPPLIER_PAYMENT_MADE",sourceType:"AccountSettlement",sourceId:settlement.id,idempotencyKey:"SUPPLIER_PAYMENT_SETTLEMENT:"+settlement.id,payload:{amount,entryDate:settlement.paidAt.toISOString(),description:"Pagamento: "+account.description,accountId:account.id,settlementId:settlement.id,supplierId:account.supplierId,classification:account.classification||"OUTRA_OBRIGACAO",paymentMethod:method.name,paymentMethodName:method.name,paymentMethodId:method.id,method:method.name,cardFeeAmount:cardFeeAmount||0,cardNetAmount:cardNetAmount??amount}}});
-        return {settlement,account:updated,payment:null,movement,alreadyProcessed:false};
+        return {settlement,account:updated,payment:null,movement:cashMovement,alreadyProcessed:false};
       });
       return NextResponse.json(result);
     }
