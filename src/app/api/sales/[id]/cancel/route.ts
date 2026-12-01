@@ -35,7 +35,7 @@ export async function POST(req:Request,{params}:{params:Promise<{id:string}>}){
       const activePayments=sale.payments.filter(p=>!p.reversedAt);
       const unlinkedSettlements=sale.accounts.flatMap(account=>account.settlements.filter(s=>!s.reversedAt&&(!s.payment||s.payment.reversedAt)));
       if(unlinkedSettlements.some(s=>!s.paymentMethod)) throw new Error("Há recebimentos conciliados sem meio de pagamento identificado. Regularize-os no financeiro antes de cancelar a venda.");
-      if((activePayments.some(p=>!p.method.isCash)||unlinkedSettlements.some(s=>!s.paymentMethod!.isCash))&&!reference) throw new Error("Informe a referência do estorno externo (NSU, protocolo ou comprovante) para os recebimentos que não são em dinheiro.");
+      if((activePayments.some(p=>p.method?.isCash!==true)||unlinkedSettlements.some(s=>s.paymentMethod?.isCash!==true))&&!reference) throw new Error("Informe a referência do estorno externo (NSU, protocolo ou comprovante) para os recebimentos que não são em dinheiro.");
       let cashRefunds=0;
       let pendingRefunds=0;
 
