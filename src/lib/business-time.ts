@@ -14,3 +14,12 @@ export function startOfBusinessDay(date: Date = new Date()): Date {
 export function businessMonthKey(date: Date): string {
   return String(value(date, "year")) + "-" + String(value(date, "month")).padStart(2, "0");
 }
+
+export function startOfBusinessMonth(date: Date = new Date()): Date {
+  return new Date(Date.UTC(value(date, "year"), value(date, "month") - 1, 1, 3));
+}
+
+export function startOfPreviousBusinessMonth(date: Date = new Date()): Date {
+  const current = startOfBusinessMonth(date);
+  return new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth() - 1, 1, 3));
+}
