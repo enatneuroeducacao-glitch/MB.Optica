@@ -1,6 +1,6 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
-import {requireRole} from "@/lib/auth";
+import {requireRole, requirePermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
 
 const startOfDay=(d:Date)=>{const x=new Date(d);x.setHours(0,0,0,0);return x};
@@ -10,6 +10,7 @@ const outstanding=(rows:{amount:any;paidAmount:any}[])=>rows.reduce((s,r)=>s+Mat
 export async function GET(){
   try{
     await requireRole(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO","LABORATORIO"]);
+    await requirePermission("dashboard");
     const today=startOfDay(new Date());
     const tomorrow=new Date(today); tomorrow.setDate(tomorrow.getDate()+1);
     const [customers,products,orders,receivableRows,payableRows,sales,appointments,cashSessions,integratedProducts]=await Promise.all([
