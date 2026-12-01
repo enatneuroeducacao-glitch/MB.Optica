@@ -66,6 +66,12 @@ const protectedRouteFiles = [
   "src/app/api/relatorios/route.ts",
   "src/app/api/sales/route.ts",
   "src/app/api/stock/route.ts",
+  "src/app/api/stock/adjustment/route.ts",
+  "src/app/api/stock/entry/route.ts",
+  "src/app/api/stock/exit/route.ts",
+  "src/app/api/stock/devolution/route.ts",
+  "src/app/api/stock/inventory/route.ts",
+  "src/app/api/stock/movements/route.ts",
 ];
 for (const file of protectedRouteFiles) {
   const source = fs.readFileSync(path.join(root, file), "utf8");
