@@ -479,7 +479,7 @@ export async function GET(){
       alerts.push({
         severity:"ATENCAO",
         indicator:"movimentos_sem_lote",
-        message:`${stockMovementsWithoutLotLinks} movimentação(ões) não estão vinculadas a lotes; o saldo atual considera somente os lotes ativos.`
+        message:`${stockMovementsWithoutLotLinks} movimentação(ões) sem vínculo com lotes; saldo líquido histórico fora dos lotes: ${quantityWithoutLotLinks>0?"+":""}${quantityWithoutLotLinks.toLocaleString("pt-BR",{maximumFractionDigits:3})} unidade(s). O saldo atual considera somente os lotes ativos.`
       });
     }
     if(lowStock.length>0){
