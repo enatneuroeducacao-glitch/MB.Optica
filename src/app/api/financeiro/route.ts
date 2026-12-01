@@ -1,4 +1,5 @@
 import {NextResponse} from "next/server";
+import {Prisma} from "@prisma/client";
 import {db} from "@/lib/db";
 import {requireRoleAndPermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
