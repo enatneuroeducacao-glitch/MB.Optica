@@ -79,6 +79,9 @@ export async function GET(){
     const [accounts,sales,monthlySalesAggregate,todayPayments,allReceivedPayments,openCash,methods,payrollSettings,fiscalConfig,payrollRecords,legacySales,legacyAggregates]=await Promise.all([
       db.account.findMany({orderBy:{dueDate:"asc"},take:200,include:{customer:{select:{id:true,name:true}},supplier:{select:{id:true,name:true}},sale:{select:{number:true}},settlements:{orderBy:{paidAt:"desc"},include:{paymentMethod:{select:{name:true}}}}}}),
       db.sale.findMany({where:{canceled:false},orderBy:{createdAt:"desc"},take:100,include:{customer:{select:{name:true}}}}),
+      db.sale.aggregate({where:{canceled:false,createdAt:{gte:monthStart,lt:nextMonthStart}},_count:{_all:true},_sum:{total:true}}),
+      db.payment.aggregate({where:{reversedAt:null,paidAt:{gte:todayStart,lt:tomorrowStart},sale:{is:{canceled:false}}},_sum:{amount:true}}),
+      db.payment.aggregate({where:{reversedAt:null,sale:{is:{canceled:false}}},_sum:{amount:true}}),
       db.cashSession.findFirst({where:{closedAt:null},orderBy:{openedAt:"desc"},include:{movements:{orderBy:{createdAt:"desc"},take:100}}}),
       db.paymentMethod.findMany({where:{active:true},orderBy:{name:"asc"}}),
       db.payrollSettings.findFirst({orderBy:{updatedAt:"desc"}}),
