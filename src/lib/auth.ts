@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { SignJWT, jwtVerify, type JWTPayload } from "jose";
 import { db } from "@/lib/db";
-import { effectivePermissions, hasPermission } from "@/lib/permissions";
+import { effectivePermissions, hasPermission, PERMISSION_GROUPS } from "@/lib/permissions";
 import { enforceSubscriptionAccess } from "@/lib/subscription";
 
 export const AUTH_COOKIE = "mb_optica_session";
@@ -93,6 +93,6 @@ export function safeEqual(a: string, b: string) {
 }
 
 export function permissionAllowed(permissions: unknown, key: string) {
-  if (!permissions || typeof permissions !== "object" || Array.isArray(permissions)) return false;
+  if (!PERMISSION_GROUPS.includes(key) || !permissions || typeof permissions !== "object" || Array.isArray(permissions)) return false;
   return (permissions as Record<string, unknown>)[key] === true;
 }
