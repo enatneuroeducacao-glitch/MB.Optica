@@ -84,4 +84,4 @@ for (const file of protectedRouteFiles) {
 console.log("Security audit: PASS");
 console.log("Profiles checked: ADMIN, GERENTE, VENDEDOR, FINANCEIRO, LABORATORIO");
 console.log("API permission map checked: "+Object.keys(API_PERMISSIONS).length+" prefixes");
-console.log("Logo persistence, session permissions and temporary login checks: PASS");
+console.log("Logo persistence, session permissions, temporary login and explicit API role+permission guards: PASS");
