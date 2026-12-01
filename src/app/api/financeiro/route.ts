@@ -447,7 +447,19 @@ export async function POST(req:Request){
         }
         const paidAmount=Number(account.paidAmount)+amount;
         const updated=await tx.account.update({where:{id:accountId},data:{paidAmount,status:paidAmount+0.001>=Number(account.amount)?"PAGO":"PARCIAL"}});
-        if(account.type==="PAGAR") await tx.accountingEvent.create({data:{eventType:"SUPPLIER_PAYMENT_MADE",sourceType:"AccountSettlement",sourceId:settlement.id,idempotencyKey:"SUPPLIER_PAYMENT_SETTLEMENT:"+settlement.id,payload:{amount,entryDate:settlement.paidAt.toISOString(),description:"Pagamento: "+account.description,accountId:account.id,settlementId:settlement.id,supplierId:account.supplierId,classification:account.classification||"OUTRA_OBRIGACAO",paymentMethod:method.name,paymentMethodName:method.name,paymentMethodId:method.id,method:method.name,cardFeeAmount:cardFeeAmount||0,cardNetAmount:cardNetAmount??amount}}});
+        if(account.type==="PAGAR"){
+          await tx.accountingEvent.create({data:{
+            eventType:"SUPPLIER_PAYMENT_MADE",sourceType:"AccountSettlement",sourceId:settlement.id,
+            idempotencyKey:"SUPPLIER_PAYMENT_SETTLEMENT:"+settlement.id,
+            payload:{amount,entryDate:settlement.paidAt.toISOString(),description:"Pagamento: "+account.description,accountId:account.id,settlementId:settlement.id,supplierId:account.supplierId,classification:account.classification||"OUTRA_OBRIGACAO",paymentMethod:method.name,paymentMethodName:method.name,paymentMethodId:method.id,method:method.name,cardFeeAmount:cardFeeAmount||0,cardNetAmount:cardNetAmount??amount}
+          }});
+        }else{
+          await tx.accountingEvent.create({data:{
+            eventType:"PAYMENT_RECEIVED",sourceType:"AccountSettlement",sourceId:settlement.id,
+            idempotencyKey:"PAYMENT_RECEIVED:SETTLEMENT:"+settlement.id,
+            payload:{amount,entryDate:settlement.paidAt.toISOString(),description:"Recebimento: "+account.description,paymentMethod:method.name,paymentMethodName:method.name,paymentMethodId:method.id,isCash:method.isCash,cardFeeAmount:cardFeeAmount||0,cardNetAmount:cardNetAmount??amount,reference:b.reference||null,accountId:account.id,settlementId:settlement.id}
+          }});
+        }
         return {settlement,account:updated,payment:null,movement:cashMovement,alreadyProcessed:false};
       });
       return NextResponse.json(result);
