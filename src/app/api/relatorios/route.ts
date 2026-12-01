@@ -1,5 +1,7 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRole, requirePermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 
 const n=(v:any)=>Number(v||0);
 const startOfDay=(d:Date)=>{const x=new Date(d);x.setHours(0,0,0,0);return x};
@@ -7,6 +9,8 @@ const daysAgo=(days:number)=>{const d=new Date();d.setDate(d.getDate()-days);ret
 
 export async function GET(){
   try{
+    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
+    await requirePermission("relatorios");
     const today=startOfDay(new Date());
     const since=daysAgo(365);
     const storeSettings=await db.storeSettings.findFirst({where:{active:true},select:{shiftStartTime:true,shiftEndTime:true,timeTrackingEnabled:true,timezone:true}});
