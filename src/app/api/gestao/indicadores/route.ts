@@ -1,6 +1,6 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
-import {requireRole, requirePermission} from "@/lib/auth";
+import {requireRoleAndPermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
 
 const num=(value:any)=>Number(value||0);
@@ -42,8 +42,7 @@ const stockQuantity=(product:any)=>{
 
 export async function GET(){
   try{
-    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
-    await requirePermission("relatorios");
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "relatorios");
     const now=new Date();
     const today=startOfDay(now);
     const tomorrow=new Date(today);
