@@ -475,6 +475,13 @@ export async function GET(){
         message:`${zeroStock.length} produto(s) ativos estão sem estoque.`
       });
     }
+    if(stockMovementsWithoutLotLinks>0){
+      alerts.push({
+        severity:"ATENCAO",
+        indicator:"movimentos_sem_lote",
+        message:`${stockMovementsWithoutLotLinks} movimentação(ões) não estão vinculadas a lotes; o saldo atual considera somente os lotes ativos.`
+      });
+    }
     if(lowStock.length>0){
       alerts.push({
         severity:"ATENCAO",
