@@ -1,12 +1,13 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
 import {writeAudit} from "@/lib/audit";
-import {requireRole} from "@/lib/auth";
+import {requireRole, requirePermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
 
 export async function GET(){
   try{
     await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
+    await requirePermission("financeiro");
   const [methods,receivables,payables]=await Promise.all([
     db.paymentMethod.findMany({where:{active:true},orderBy:{name:"asc"}}),
     db.account.findMany({
