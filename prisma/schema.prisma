@@ -717,6 +717,7 @@ settlements AccountSettlement[]
 model AccountSettlement {
   organizationId String? // Nullable during the additive multi-tenant rollout.
 id String @id @default(cuid())
+idempotencyKey String? @unique
 accountId String
 amount Decimal @db.Decimal(12,2)
 paidAt DateTime @default(now())
