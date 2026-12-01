@@ -1,13 +1,12 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
 import {writeAudit} from "@/lib/audit";
-import {requireRole, requirePermission} from "@/lib/auth";
+import {requireRoleAndPermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
 
 export async function GET(){
   try{
-    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
-    await requirePermission("financeiro");
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "financeiro");
   const [methods,receivables,payables]=await Promise.all([
     db.paymentMethod.findMany({where:{active:true},orderBy:{name:"asc"}}),
     db.account.findMany({
@@ -36,8 +35,7 @@ export async function GET(){
 
 export async function POST(req:Request){
   try{
-    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
-    await requirePermission("financeiro");
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "financeiro");
     const b=await req.json();
     if(!b.type||!["RECEBER","PAGAR"].includes(b.type)) throw new Error("Tipo de conta inválido");
     if(!b.description||!String(b.description).trim()) throw new Error("Descrição é obrigatória");
