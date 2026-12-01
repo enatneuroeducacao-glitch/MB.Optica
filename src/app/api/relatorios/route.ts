@@ -78,6 +78,21 @@ export async function GET(){
     const inconsistencies:Array<{severity:string;type:string;message:string;entity?:string;entityId?:string}>=[];
     const push=(severity:string,type:string,message:string,entity?:string,entityId?:string)=>{inconsistencies.push({severity,type,message,entity,entityId})};
 
+    cashSessions.forEach((session:any)=>{
+      const entries=session.movements.filter((m:any)=>["ENTRADA","REFORCO"].includes(m.kind)).reduce((sum:number,m:any)=>sum+n(m.amount),0);
+      const exits=session.movements.filter((m:any)=>["SAIDA","SANGRIA"].includes(m.kind)).reduce((sum:number,m:any)=>sum+n(m.amount),0);
+      const expected=n(session.openingCash)+entries-exits;
+      if(session.closedAt&&session.closingCash!==null&&Math.abs(n(session.closingCash)-expected)>0.01){
+        const difference=n(session.closingCash)-expected;
+        push("ATENÇÃO","CAIXA","Fechamento da sessão de caixa diverge do saldo calculado em "+("R$ "+Math.abs(difference).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2}))+". Revise as movimentações e a justificativa do fechamento.","CashSession",session.id);
+      }
+      session.movements.forEach((movement:any)=>{
+        if(movement.referenceId&&/^Pagamento da venda\b/i.test(String(movement.description||""))&&!sales.some((sale:any)=>sale.id===movement.referenceId)){
+          push("CRÍTICO","CAIXA","Movimentação de caixa aponta para uma venda de origem inexistente: "+movement.description,"CashMovement",movement.id);
+        }
+      });
+    });
+
     products.forEach((p:any)=>{
       const q=stock.find((x:any)=>x.id===p.id)?.quantity||0;
       if(p.stockControlled&&q<0)push("CRÍTICO","ESTOQUE","Estoque negativo: "+p.description+" ("+q+")","Product",p.id);
