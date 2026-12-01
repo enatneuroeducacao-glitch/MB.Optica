@@ -16,13 +16,16 @@ const newItem=()=>({productId:"",description:"",kind:"LENTE",quantity:"1",unitPr
 
 export default function Atendimento(){
  const [stage,setStage]=useState("RECEITA"),[open,setOpen]=useState(true),[msg,setMsg]=useState(""),[loading,setLoading]=useState(true);
+ useEffect(()=>{if(!msg)return;const text=msg.trim();const lower=text.toLocaleLowerCase("pt-BR");const kind=/(não foi possível|falha|erro|inválid|obrigatório|selecione|informe|não encontrado|bloqueou|não confirmou|não foi registrado)/i.test(text)?"error":/(sucesso|atualizad|criad|registrad|concluíd|confirmad|salvo|arquivado|excluído|aberto|fechado)/i.test(text)?"success":"info";const href=/sessão|acesso|permissão/i.test(lower)?"/configuracoes":"/atendimento";window.dispatchEvent(new CustomEvent("mb:notice",{detail:{title:kind==="error"?"Não foi possível concluir a operação — Atendimento":kind==="success"?"Atendimento — operação concluída":"Informação — Atendimento",detail:text,kind,actionHref:kind==="error"?href:undefined,actionLabel:kind==="error"?(href==="/configuracoes"?"Verificar acesso e permissões":"Abrir atendimento em nova aba"):undefined,code:kind==="error"?"ATENDIMENTO_OPERATION":undefined}}));setMsg("");},[msg]);
+
  const [customers,setCustomers]=useState<Customer[]>([]),[products,setProducts]=useState<Product[]>([]),[prescriptions,setPrescriptions]=useState<any[]>([]),[orders,setOrders]=useState<Order[]>([]);
  const [customerId,setCustomerId]=useState(""),[query,setQuery]=useState("");
  const todayISO=new Date().toISOString().slice(0,10);
- const [rx,setRx]=useState({...emptyRx}),[rxProfessional,setRxProfessional]=useState("");
+ const [rx,setRx]=useState({...emptyRx}),[rxProfessional,setRxProfessional]=useState(""),[selectedPrescriptionId,setSelectedPrescriptionId]=useState("");
  const [quoteRx,setQuoteRx]=useState(""),[quoteItems,setQuoteItems]=useState<any[]>([newItem()]),[quoteDiscount,setQuoteDiscount]=useState("0"),[quoteSurcharge,setQuoteSurcharge]=useState("0"),[quoteEntry,setQuoteEntry]=useState("0"),[quotePayment,setQuotePayment]=useState(""),[quoteNotes,setQuoteNotes]=useState("");
  const [orderRx,setOrderRx]=useState(""),[orderItems,setOrderItems]=useState<any[]>([newItem()]),[laboratory,setLaboratory]=useState(""),[dueDate,setDueDate]=useState(""),[orderNotes,setOrderNotes]=useState("");
  const [manualOSOpen,setManualOSOpen]=useState(false),[manualOSQuantity,setManualOSQuantity]=useState("1");
+ const [orderDueDates,setOrderDueDates]=useState<Record<string,string>>({});
 
  const load=async()=>{setLoading(true);try{const [p,r,o]=await Promise.all([fetch("/api/products",{cache:"no-store"}),fetch("/api/prescriptions",{cache:"no-store"}),fetch("/api/orders",{cache:"no-store"})]);const [pd,rd,od]=await Promise.all([p.json(),r.json(),o.json()]);if(p.ok)setProducts(Array.isArray(pd)?pd:[]);if(r.ok)setPrescriptions(Array.isArray(rd)?rd:[]);if(o.ok)setOrders(Array.isArray(od)?od:[]);if(!p.ok||!r.ok||!o.ok)setMsg("Não foi possível carregar todos os dados do atendimento.")}catch{setMsg("Erro ao carregar o fluxo.")}finally{setLoading(false)}};
  useEffect(()=>{load()},[]);
@@ -34,15 +37,43 @@ export default function Atendimento(){
  const total=Math.max(0,qtotal-Number(quoteDiscount||0)+Number(quoteSurcharge||0));
  const ototal=orderItems.reduce((s,i)=>s+Number(i.quantity||0)*Number(i.unitPrice||0),0);
   const orderTotal=Math.max(0,ototal-Number(quoteDiscount||0));
- const selectCustomer=(c:Customer)=>{setCustomerId(c.id);setQuery(c.name);setQuoteRx("");setOrderRx("");setMsg("")};
- const saveRx=async()=>{if(!customerId){setMsg("Selecione o cliente.");return}setMsg("");try{const r=await fetch("/api/prescriptions",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",cache:"no-store",body:JSON.stringify({...rx,customerId,professional:rxProfessional})});const d=await r.json().catch(()=>null);if(!r.ok||!d?.id){setMsg(d?.detail||d?.error||"Não foi possível registrar a receita no banco de dados.");return}const verify=await fetch("/api/prescriptions?customerId="+encodeURIComponent(customerId),{cache:"no-store",credentials:"same-origin"});const list=await verify.json().catch(()=>null);if(!verify.ok||!Array.isArray(list)||!list.some((item:any)=>item.id===d.id)){setMsg("A receita foi enviada, mas não foi confirmada na consulta do cadastro. A etapa não será avançada para evitar perder a receita.");return}setPrescriptions(prev=>[d,...prev.filter((item:any)=>item.id!==d.id)]);setQuoteRx(d.id);setOrderRx(d.id);setRx({...emptyRx});setRxProfessional("");setMsg("Receita registrada no cadastro e vinculada ao orçamento.");setStage("ORCAMENTO");setOpen(true)}catch(error){console.error("[atendimento] saveRx failed",error);setMsg("Não foi possível registrar a receita. Verifique a conexão e tente novamente.")}};
+ const selectCustomer=async(c:Customer)=>{
+  setCustomerId(c.id);setQuery(c.name);setQuoteRx("");setOrderRx("");setSelectedPrescriptionId("");setRx({...emptyRx});setRxProfessional("");setMsg("Consultando receita cadastrada...");
+  try{
+   const response=await fetch("/api/prescriptions?customerId="+encodeURIComponent(c.id),{cache:"no-store",credentials:"same-origin"});
+   const list=await response.json().catch(()=>null);
+   if(!response.ok||!Array.isArray(list))throw new Error("Não foi possível consultar as receitas deste cliente.");
+   setPrescriptions(prev=>[...list,...prev.filter((item:any)=>item.customerId!==c.id)]);
+   const latest=list[0];
+   if(latest){
+    const values:any={...emptyRx};
+    for(const key of Object.keys(emptyRx))values[key]=latest[key]===null||latest[key]===undefined?"":String(latest[key]);
+    values.validUntil=latest.validUntil?String(latest.validUntil).slice(0,10):"";
+    setRx(values);setRxProfessional(latest.professional||"");setSelectedPrescriptionId(latest.id);setQuoteRx(latest.id);setOrderRx(latest.id);
+    setMsg("Receita cadastrada carregada automaticamente. Confira os dados e prossiga para o orçamento.");
+   }else{
+    setMsg("Este cliente ainda não possui receita cadastrada. Você pode preenchê-la nesta etapa.");
+   }
+  }catch(error){
+   setMsg(error instanceof Error?error.message:"Não foi possível carregar a receita.");
+  }
+ };
+ const saveRx=async()=>{if(!customerId){setMsg("Selecione o cliente.");return}if(selectedPrescriptionId){setQuoteRx(selectedPrescriptionId);setOrderRx(selectedPrescriptionId);setMsg("Receita existente vinculada ao atendimento. Prossiga para o orçamento.");setStage("ORCAMENTO");setOpen(true);return}setMsg("");try{const r=await fetch("/api/prescriptions",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",cache:"no-store",body:JSON.stringify({...rx,customerId,professional:rxProfessional})});const d=await r.json().catch(()=>null);if(!r.ok||!d?.id){setMsg(d?.detail||d?.error||"Não foi possível registrar a receita no banco de dados.");return}const verify=await fetch("/api/prescriptions?customerId="+encodeURIComponent(customerId),{cache:"no-store",credentials:"same-origin"});const list=await verify.json().catch(()=>null);if(!verify.ok||!Array.isArray(list)||!list.some((item:any)=>item.id===d.id)){setMsg("A receita foi enviada, mas não foi confirmada na consulta do cadastro. A etapa não será avançada para evitar perder a receita.");return}setPrescriptions(prev=>[d,...prev.filter((item:any)=>item.id!==d.id)]);setQuoteRx(d.id);setOrderRx(d.id);setSelectedPrescriptionId(d.id);setMsg("Receita registrada no cadastro e vinculada ao orçamento.");setStage("ORCAMENTO");setOpen(true)}catch(error){console.error("[atendimento] saveRx failed",error);setMsg("Não foi possível registrar a receita. Verifique a conexão e tente novamente.")}};
  const saveQuote=async()=>{if(!customerId||!quoteItems.length){setMsg("Selecione o cliente e informe os itens.");return}const r=await fetch("/api/quotes",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({customerId,prescriptionId:quoteRx||null,discount:quoteDiscount,surcharge:quoteSurcharge,entryAmount:quoteEntry,paymentMethod:quotePayment||null,notes:quoteNotes||null,items:quoteItems.map(i=>({...i,productId:i.productId||null}))})});const d=await r.json();if(!r.ok){setMsg(d.error||"Erro ao criar orçamento.");return}setMsg("ORC-"+String(d.number).padStart(6,"0")+" criado. Itens carregados no pedido para evitar redigitação.");setOrderItems(quoteItems.map(i=>({...i,eye:i.eye||""})));setOrderRx(quoteRx);await load();setStage("PEDIDO");setOpen(true)};
  const saveOrder=async()=>{if(!customerId||!laboratory.trim()||!orderItems.length){setMsg("Cliente, laboratório e itens são obrigatórios.");return}setMsg("");try{const me=await fetch("/api/auth/me",{cache:"no-store",credentials:"same-origin"}).then(r=>r.json()),sellerId=me.user?.id||me.id;if(!sellerId){setMsg("Não foi possível identificar o vendedor responsável.");return}const r=await fetch("/api/orders",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",cache:"no-store",body:JSON.stringify({status:"PEDIDO",customerId,prescriptionId:orderRx||undefined,sellerId,laboratory,dueDate:dueDate||undefined,notes:orderNotes,discount:Number(quoteDiscount||0),items:orderItems.map(i=>({productId:i.productId||undefined,description:i.description,kind:i.kind,eye:i.eye||undefined,quantity:Number(i.quantity),unitPrice:Number(i.unitPrice||0)}))})});const d=await r.json().catch(()=>null);if(!r.ok||!d?.id){setMsg(d?.detail||d?.error||"Erro ao criar pedido.");return}setMsg("Pedido #"+d.number+" criado e enviado para Aguardando laboratório.");await load();setStage("LABORATORIO");setOpen(true)}catch(error){console.error("[atendimento] saveOrder failed",error);setMsg("Não foi possível criar o pedido. Verifique a conexão e tente novamente.")}};
+ const saveOrderDueDate=async(o:Order)=>{const raw=orderDueDates[o.id]??(o.dueDate?new Date(o.dueDate).toISOString().slice(0,10):"");if(!raw){setMsg("Informe a data prevista de entrega.");return}try{const r=await fetch("/api/orders/"+o.id+"/status",{method:"PATCH",headers:{"Content-Type":"application/json"},credentials:"same-origin",cache:"no-store",body:JSON.stringify({dueDate:raw})});const d=await r.json().catch(()=>null);if(!r.ok){setMsg(d?.detail||d?.error||"Não foi possível alterar a data de entrega.");return}setMsg("Data prevista do pedido #"+o.number+" atualizada.");setOrderDueDates(prev=>({...prev,[o.id]:raw}));await load()}catch(error){console.error("[atendimento] update due date failed",error);setMsg("Não foi possível salvar a nova data de entrega.")}};
  const advance=async(o:Order)=>{const n=next[o.status];if(!n)return;setMsg("");try{const r=await fetch("/api/orders/"+o.id+"/status",{method:"PATCH",headers:{"Content-Type":"application/json"},credentials:"same-origin",cache:"no-store",body:JSON.stringify({status:n,message:"Atualização pelo fluxo óptico"})});const d=await r.json().catch(()=>null);if(!r.ok){setMsg(d?.detail||d?.error||"Erro ao atualizar o status do pedido.");await load();return}setMsg("Pedido #"+o.number+" → "+labels[n]);await load()}catch(error){console.error("[atendimento] advance failed",error);setMsg("Não foi possível avançar o pedido. Verifique a conexão.");await load()}};
  const printManualOS=async(quantity:number)=>{
   if(!Number.isInteger(quantity)||quantity<1||quantity>100){alert("Informe uma quantidade entre 1 e 100 O.S.");return}
-  const win=window.open("","_blank","width=950,height=1100");
-  if(!win){alert("O navegador bloqueou a janela de impressão. Permita pop-ups para este site.");return}
+  // Usa um iframe de impressão na própria página para não depender de pop-ups.
+  const printFrame=document.createElement("iframe");
+  printFrame.setAttribute("aria-hidden","true");
+  printFrame.title="Impressão de ordens de serviço";
+  Object.assign(printFrame.style,{position:"fixed",left:"-10000px",top:"0",width:"210mm",height:"297mm",border:"0",opacity:"0",pointerEvents:"none"});
+  document.body.appendChild(printFrame);
+  const printDocument=printFrame.contentDocument;
+  const printWindow=printFrame.contentWindow;
+  if(!printDocument||!printWindow){printFrame.remove();alert("Não foi possível preparar a impressão neste navegador.");return}
   try{
     const response=await fetch("/api/service-orders/next-number",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({quantity})});
     const data=await response.json();
@@ -50,7 +81,7 @@ export default function Atendimento(){
     const numbers=Array.isArray(data.numbers)?data.numbers:[data.number];
     const pages=numbers.map((number:number)=>{
       const osNumber=String(number).padStart(6,"0");
-      return `
+      return `<section class="sheet">
     <div class="top"><div><div class="brand">MB Óptica</div><div>Gestão inteligente</div></div><div class="title">ORDEM DE SERVIÇO — PREENCHIMENTO MANUAL<br><span style="font-size:10px">O.S. Nº ${osNumber}</span></div></div>
     <div class="box"><div class="head">Cliente</div><div class="grid"><div class="field"><b>Nome:</b></div><div class="field"><b>CPF/CNPJ:</b></div><div class="field"><b>Telefone:</b></div><div class="field wide"><b>Endereço:</b></div></div></div>
     <div class="box"><div class="head">Serviço / Pedido</div><div class="grid"><div class="field"><b>O.S. nº:</b> ${osNumber}</div><div class="field"><b>Data:</b></div><div class="field"><b>Entrega:</b></div><div class="field wide"><b>Laboratório:</b></div></div></div>
@@ -58,32 +89,62 @@ export default function Atendimento(){
       <div class="eye"><h3>OD — OLHO DIREITO</h3><table><tr><th>ESF</th><th>CIL</th><th>AX</th><th>ADD</th><th>PRISMA</th><th>BASE</th><th>DNP</th><th>ALTURA</th></tr><tr><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr></table></div>
       <div class="eye"><h3>OE — OLHO ESQUERDO</h3><table><tr><th>ESF</th><th>CIL</th><th>AX</th><th>ADD</th><th>PRISMA</th><th>BASE</th><th>DNP</th><th>ALTURA</th></tr><tr><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr></table></div>
     </div><div class="grid" style="margin-top:7px"><div class="field"><b>DP Total:</b></div><div class="field"><b>Profissional:</b></div><div class="field"><b>Validade:</b></div></div></div>
-    <div class="box"><div class="head">Produtos / Montagem</div><div class="line">Armação / referência: </div><div class="line">Lente / material: </div><div class="line">Tratamentos: </div><div class="line">Montagem / observações: </div></div>
-    <div class="box"><div class="head">Observações</div><div class="line"></div><div class="line"></div><div class="line"></div></div>
-    <div class="sign"><div>Responsável / vendedor</div><div>Cliente</div></div>
-    <div class="cut">✂ ——————————————————— DESTACAR E ENTREGAR AO CLIENTE ———————————————————</div>
-    <div class="stub"><div class="stub-title">CANHOTO DO CLIENTE — MB ÓPTICA</div><div class="stub-grid"><div class="stub-field"><b>Cliente:</b></div><div class="stub-field"><b>O.S. Nº:</b> ${osNumber}</div><div class="stub-field"><b>Data:</b></div><div class="stub-field"><b>Previsão de entrega:</b></div><div class="stub-field"><b>Telefone:</b></div><div class="stub-field"><b>Valor:</b></div><div class="stub-field" style="grid-column:1/-1"><b>Observação:</b></div></div><div style="margin-top:8px;font-size:8px">Apresente este canhoto para retirada do serviço. Guarde-o até a entrega.</div></div>
-    `;
+    <div class="box products"><div class="head">Produtos / Montagem</div><div class="line">Armação / referência: </div><div class="line">Lente / material: </div><div class="line">Tratamentos: </div><div class="line">Montagem / observações: </div></div>
+    <div class="box observations"><div class="head">Observações</div><div class="line"></div><div class="line"></div><div class="line"></div></div>
+    <div class="sign"><div>Responsável / vendedor</div><div>Cliente — ciência e autorização</div></div>
+    <div class="customer-copy">
+      <div class="copy-cut">✂ ———————————————————————— VIA DO CLIENTE ————————————————————————</div>
+      <div class="copy-heading"><strong>MB ÓPTICA</strong><strong>COMPROVANTE DE SERVIÇO · O.S. Nº ${osNumber}</strong></div>
+      <div class="copy-grid">
+        <div><b>Cliente:</b> ______________________________________________</div>
+        <div><b>Data:</b> ____/____/________</div>
+        <div><b>Telefone:</b> ______________________________</div>
+        <div><b>Previsão de entrega:</b> ____/____/________</div>
+        <div class="copy-wide"><b>Serviço / produto:</b> _________________________________________________________________</div>
+        <div class="copy-wide"><b>Observações:</b> _______________________________________________________________________</div>
+      </div>
+      <div class="copy-footer">Apresente esta via para retirada do serviço. Guarde-a até a conclusão do atendimento.</div>
+    </div>
+    </section>`;
     }).join("");
-    win.document.write(`<!doctype html><html><head><title>O.S. Manuais — MB Óptica</title><style>
-    @page{size:A4;margin:10mm}*{box-sizing:border-box}body{font-family:Arial,sans-serif;color:#111;margin:0;font-size:10px}
-    .top{display:flex;justify-content:space-between;border-bottom:2px solid #111;padding-bottom:7px;margin-bottom:9px}.brand{font-size:20px;font-weight:700}.title{font-size:15px;font-weight:700}
-    .box{border:1px solid #777;padding:7px;margin-bottom:7px}.head{font-size:10px;font-weight:700;text-transform:uppercase;margin-bottom:6px}
-    .grid{display:grid;grid-template-columns:2fr 1fr 1fr;gap:7px}.field{border-bottom:1px solid #777;min-height:24px;padding:3px}.wide{grid-column:1/-1}
-    .rx{display:grid;grid-template-columns:1fr 1fr;gap:7px}.eye{border:1px solid #777;padding:8px}.eye h3{text-align:center;margin:0 0 7px;font-size:12px}
-    table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #999;text-align:center}th{font-size:8px;padding:6px 3px;height:24px}td{height:36px;padding:8px 3px;font-size:10px}.line{height:22px;border-bottom:1px solid #777}
-    .sign{display:grid;grid-template-columns:1fr 1fr;gap:25px;margin-top:20px}.sign div{border-top:1px solid #555;text-align:center;padding-top:4px}
-    .cut{border-top:2px dashed #777;margin:12px 0 8px;padding-top:6px;text-align:center;font-size:8px;color:#555}
-    .stub{border:1px solid #777;padding:7px}.stub-grid{display:grid;grid-template-columns:2fr 1fr 1fr;gap:7px}.stub-field{min-height:22px;border-bottom:1px solid #777;padding:3px}.stub-title{text-align:center;font-weight:700;font-size:11px;margin-bottom:6px}
-    </style></head><body>${pages}<script>window.onload=()=>{window.focus();window.print()}</script></body></html>`);
-    win.document.close();
-  }catch(error){win.close();alert(error instanceof Error?error.message:"Não foi possível gerar as O.S. manuais.")}
+    printDocument.open();
+    printDocument.write(`<!doctype html><html><head><title>O.S. Manuais — MB Óptica</title><style>
+    @page{size:A4 portrait;margin:0}
+    *{box-sizing:border-box;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+    html,body{margin:0!important;padding:0!important;width:210mm!important;min-width:210mm!important;font-family:Arial,sans-serif;color:#111;font-size:9pt}
+    body{display:block!important}
+    .sheet{display:flex!important;flex-direction:column!important;position:relative;width:210mm!important;height:297mm!important;min-height:297mm!important;max-height:297mm!important;padding:12mm!important;margin:0!important;overflow:hidden!important;box-sizing:border-box!important;gap:8px!important;break-inside:avoid!important;page-break-inside:avoid!important}
+    .sheet+.sheet{break-before:page!important;page-break-before:always!important}
+    .top{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #111;padding-bottom:10px;margin-bottom:2px;min-height:22mm}.brand{font-size:23px;font-weight:700}.title{font-size:16px;font-weight:700;line-height:1.5}
+    .box{border:1px solid #777;padding:10px;margin:0;break-inside:avoid;page-break-inside:avoid}.head{font-size:11px;font-weight:700;text-transform:uppercase;margin-bottom:8px}
+    .grid{display:grid;grid-template-columns:2fr 1fr 1fr;gap:9px}.field{border-bottom:1px solid #777;min-height:30px;padding:5px;font-size:10px}.wide{grid-column:1/-1}
+    .rx{display:grid;grid-template-columns:1fr 1fr;gap:8px}.eye{border:1px solid #777;padding:9px}.eye h3{text-align:center;margin:0 0 8px;font-size:12px}
+    table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #999;text-align:center}th{font-size:8px;padding:7px 3px;height:25px}td{height:38px;padding:7px 3px;font-size:10px}.line{height:34px;border-bottom:1px solid #777}
+    .sign{display:grid;grid-template-columns:1fr 1fr;gap:35px;margin-top:auto;padding-top:24px;padding-bottom:6px}.sign div{border-top:1px solid #555;text-align:center;padding-top:7px;min-height:20mm;font-size:10px}
+    .box.products,.box.observations{flex:1;min-height:25mm}.box.products .line{height:30px}.box.observations .line{height:27px}
+    .sign{margin-top:6px;padding-top:12px;padding-bottom:0;min-height:15mm}.sign div{min-height:13mm}
+    .customer-copy{margin-top:auto;min-height:39mm;border-top:1px dashed #333;padding-top:3mm;display:flex;flex-direction:column;gap:5px;break-inside:avoid;page-break-inside:avoid}
+    .copy-cut{text-align:center;font-size:8px;letter-spacing:.3px;color:#333}
+    .copy-heading{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #555;padding-bottom:4px;font-size:10px}
+    .copy-heading strong:first-child{font-size:14px}
+    .copy-grid{display:grid;grid-template-columns:1fr 1fr;gap:5px 12px;font-size:9px}
+    .copy-grid>div{min-height:17px;border-bottom:1px solid #999;padding:2px 0}
+    .copy-wide{grid-column:1/-1}
+    .copy-footer{font-size:8px;text-align:center;margin-top:auto}
+    @media screen{body{width:210mm;margin:12px auto!important}.sheet{outline:1px solid #ddd;margin:0 auto 12px!important}}
+    @media print{html,body{width:210mm!important;margin:0!important;padding:0!important}.sheet{margin:0!important}.sheet+.sheet{break-before:page!important;page-break-before:always!important}}
+    </style></head><body>${pages}</body></html>`);
+    printDocument.close();
+    printWindow.focus();
+    printWindow.print();
+    printWindow.onafterprint=()=>printFrame.remove();
+    window.setTimeout(()=>{if(printFrame.isConnected)printFrame.remove()},120000);
+  }catch(error){printFrame.remove();alert(error instanceof Error?error.message:"Não foi possível gerar as O.S. manuais.")}
  }; const updateItem=(setter:any,items:any[],i:number,p:any)=>{const n=[...items];n[i]=p;setter(n)};
  const productField=(items:any,setter:any,i:number)=><label>Produto<input value={items[i].description} placeholder="Pesquisar código ou descrição..." onChange={e=>updateItem(setter,items,i,{...items[i],productId:"",description:e.target.value})}/>{items[i].description&&!items[i].productId&&matches(items[i].description).map(p=><button type="button" key={p.id} className="workflow-suggestion" onClick={()=>updateItem(setter,items,i,{...items[i],productId:p.id,description:p.description,unitPrice:String(p.salePrice)})}>{p.code} — {p.description} · {money(p.salePrice)}</button>)}</label>;
 
  return <section className="page">
   <div className="page-heading"><div><span className="eyebrow">ÓPTICA</span><h1>Atendimento</h1><p>Receita → orçamento → pedido → laboratório em uma única tela.</p></div><div style={{display:"flex",gap:8,alignItems:"center"}}><button type="button" className="secondary" onClick={()=>{setManualOSQuantity("1");setManualOSOpen(true)}}>▣ Imprimir O.S. manual</button><button type="button" className="secondary" onClick={load}>↻ Atualizar</button></div></div>
-  {msg&&<div className="panel" style={{padding:12,marginBottom:12}}>{msg}</div>}
   {manualOSOpen&&<div className="panel" style={{position:"fixed",inset:"0",zIndex:50,background:"rgba(0,0,0,.35)",display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
    <div className="panel" style={{width:"min(440px,100%)",padding:22,background:"var(--surface)",boxShadow:"0 20px 60px rgba(0,0,0,.25)"}}>
     <div className="panel-heading" style={{padding:0,marginBottom:16}}><div><span className="eyebrow">IMPRESSÃO</span><h2>O.S. manuais sequenciais</h2><p>O sistema reservará uma numeração diferente para cada O.S.</p></div><button type="button" className="secondary" onClick={()=>setManualOSOpen(false)}>Fechar</button></div>
@@ -100,7 +161,7 @@ export default function Atendimento(){
   {stage==="RECEITA"&&<div className="panel workflow-panel"><button type="button" className="workflow-section-head" onClick={()=>setOpen(!open)}><span><b>Nova receita</b><small>Preenchimento suspenso como no PDV · OD primeiro, depois OE</small></span><strong>{open?"−":"+"}</strong></button>{open&&<div className="workflow-body sales-form">
    <div className="sales-form-grid"><label>Profissional<input value={rxProfessional} onChange={e=>setRxProfessional(e.target.value)}/></label><label>Validade<input type="date" min={todayISO} value={rx.validUntil} onChange={e=>setRx({...rx,validUntil:e.target.value})}/><small className="workflow-search-hint">A validade deve ser hoje ou uma data futura.</small></label><label>DP Total<input value={rx.pdTotal} onChange={e=>setRx({...rx,pdTotal:e.target.value})}/></label><div className="sales-total-box"><span>Cliente</span><strong>{customer?.name||"—"}</strong></div></div>
    <div className="workflow-eyes">{["od","oe"].map(side=><div className="panel workflow-eye" key={side}><h3>{side==="od"?"OD — OLHO DIREITO":"OE — OLHO ESQUERDO"}</h3><div className="sales-form-grid">{["Sphere","Cylinder","Axis","Add","Prism","Base","Dnp","Height"].map(k=>{const key=side+k;const lab:any={Sphere:"ESF",Cylinder:"CIL",Axis:"AX",Add:"ADD",Prism:"PRISMA",Base:"BASE",Dnp:"DNP",Height:"ALTURA"};return <label key={key}>{lab[k]}<input value={rx[key]} onChange={e=>setRx({...rx,[key]:e.target.value})}/></label>})}</div></div>)}</div>
-   <label className="sales-wide">Observações<textarea rows={3} value={rx.notes} onChange={e=>setRx({...rx,notes:e.target.value})}/></label><div className="sales-actions"><button type="button" className="primary" disabled={!customerId} onClick={saveRx}>Salvar receita e seguir →</button></div>
+   <label className="sales-wide">Observações<textarea rows={3} value={rx.notes} onChange={e=>setRx({...rx,notes:e.target.value})}/></label><div className="sales-actions"><button type="button" className="primary" disabled={!customerId} onClick={saveRx}>{selectedPrescriptionId?"Usar receita carregada e seguir →":"Salvar receita e seguir →"}</button></div>
   </div>}</div>}
 
   {stage==="ORCAMENTO"&&<div className="panel workflow-panel"><button type="button" className="workflow-section-head" onClick={()=>setOpen(!open)}><span><b>Novo orçamento</b><small>Itens múltiplos, condições comerciais e total</small></span><strong>{open?"−":"+"}</strong></button>{open&&<div className="workflow-body sales-form">
@@ -115,7 +176,7 @@ export default function Atendimento(){
    <label className="sales-wide">Observações / laboratório<textarea rows={3} value={orderNotes} onChange={e=>setOrderNotes(e.target.value)}/></label><div className="sales-actions"><button type="button" className="primary" disabled={!customerId} onClick={saveOrder}>Criar pedido e abrir laboratório →</button></div>
   </div>}</div>}
 
-  {stage==="LABORATORIO"&&<div className="panel workflow-panel"><button type="button" className="workflow-section-head" onClick={()=>setOpen(!open)}><span><b>Fluxo do laboratório</b><small>Envio → produção → recebimento → conferência → pronto</small></span><strong>{open?"−":"+"}</strong></button>{open&&<div className="workflow-body">{loading?<div>Carregando...</div>:orders.filter(o=>["PEDIDO","AGUARDANDO_LABORATORIO","EM_PRODUCAO","RECEBIDO","CONFERENCIA","PRONTO"].includes(o.status)).map(o=><div className="workflow-order" key={o.id}><div><span className="eyebrow">PEDIDO #{o.number}</span><h3>{o.customer?.name||"Cliente"}</h3><p>{o.laboratory||"—"} · Entrega {dateBR(o.dueDate)} · {money(o.total)}</p></div><div className="workflow-order-side"><StatusBadge status={o.status}/>{next[o.status]&&<button type="button" className="primary" onClick={()=>advance(o)}>Avançar → {labels[next[o.status]]}</button>}</div></div>)}{!orders.filter(o=>["PEDIDO","AGUARDANDO_LABORATORIO","EM_PRODUCAO","RECEBIDO","CONFERENCIA","PRONTO"].includes(o.status)).length&&<div style={{padding:20,textAlign:"center",color:"var(--muted)"}}>Nenhum pedido em produção.</div>}</div>}</div>}
+  {stage==="LABORATORIO"&&<div className="panel workflow-panel"><button type="button" className="workflow-section-head" onClick={()=>setOpen(!open)}><span><b>Fluxo do laboratório</b><small>Envio → produção → recebimento → conferência → pronto</small></span><strong>{open?"−":"+"}</strong></button>{open&&<div className="workflow-body">{loading?<div>Carregando...</div>:orders.filter(o=>["PEDIDO","AGUARDANDO_LABORATORIO","EM_PRODUCAO","RECEBIDO","CONFERENCIA","PRONTO"].includes(o.status)).map(o=><div className="workflow-order" key={o.id}><div><span className="eyebrow">PEDIDO #{o.number}</span><h3>{o.customer?.name||"Cliente"}</h3><p>{o.laboratory||"—"} · Entrega {dateBR(o.dueDate)} · {money(o.total)}</p><div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap",marginTop:8}}><label style={{display:"flex",gap:6,alignItems:"center",fontSize:12}}>Alterar data de entrega<input aria-label={"Nova data de entrega do pedido #"+o.number} type="date" value={orderDueDates[o.id]??(o.dueDate?new Date(o.dueDate).toISOString().slice(0,10):"")} onChange={e=>setOrderDueDates(prev=>({...prev,[o.id]:e.target.value}))} style={{maxWidth:170}}/></label><button type="button" className="secondary" onClick={()=>saveOrderDueDate(o)}>Salvar data</button></div></div><div className="workflow-order-side"><StatusBadge status={o.status}/>{next[o.status]&&<button type="button" className="primary" onClick={()=>advance(o)}>Avançar → {labels[next[o.status]]}</button>}</div></div>)}{!orders.filter(o=>["PEDIDO","AGUARDANDO_LABORATORIO","EM_PRODUCAO","RECEBIDO","CONFERENCIA","PRONTO"].includes(o.status)).length&&<div style={{padding:20,textAlign:"center",color:"var(--muted)"}}>Nenhum pedido em produção.</div>}</div>}</div>}
  </section>
 
 }

@@ -1,10 +1,14 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
+import {requireRoleAndPermission} from "@/lib/auth";
+import {apiError} from "@/lib/api-error";
 import {Prisma} from "@prisma/client";
 import {writeAudit} from "@/lib/audit";
+import {enqueueAccountingEvent} from "@/lib/accounting-events";
 
 export async function POST(req:Request){
   try{
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "financeiro");
     const b=await req.json();
     if(!b.accountId) throw new Error("accountId é obrigatório");
     const amount=Number(b.amount);
@@ -60,12 +64,31 @@ export async function POST(req:Request){
           })
         : null;
 
+      if (account.type === "PAGAR") {
+        await enqueueAccountingEvent(tx, {
+          eventType: "SUPPLIER_PAYMENT_MADE",
+          sourceType: "AccountSettlement",
+          sourceId: settlement.id,
+          idempotencyKey: "SUPPLIER_PAYMENT_MADE:" + settlement.id,
+          payload: {
+            amount,
+            entryDate: settlement.paidAt.toISOString(),
+            description: "Quitação de fornecedor: " + account.description,
+            accountId: account.id,
+            supplierId: account.supplierId,
+            paymentMethod: b.method || methodRecord?.name || null,
+            paymentMethodId: methodRecord?.id || null,
+            reference: b.reference || null,
+          },
+        });
+      }
+
       await writeAudit(tx,{action:"SETTLE",entity:"Account",entityId:account.id,metadata:{amount,method:b.method||methodRecord?.name||null,isCash:affectsCash}});
       return {account:updated,settlement,movement};
     },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
 
     return NextResponse.json(result,{status:201});
   }catch(error){
-    return NextResponse.json({error:"Não foi possível registrar a quitação",detail:String(error)},{status:400});
+    return apiError(error,"Não foi possível registrar a quitação.");
   }
 }

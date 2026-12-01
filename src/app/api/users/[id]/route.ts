@@ -9,7 +9,7 @@ import { apiError } from "@/lib/api-error";
 const schema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
   email: z.string().trim().email().max(160).optional(),
-  mbEmail: z.string().trim().email().max(160).nullable().optional(),
+  mbEmail: z.string().trim().email().max(160).optional().or(z.literal("")),
   role: z.enum(["ADMIN", "GERENTE", "VENDEDOR", "FINANCEIRO", "LABORATORIO"]).optional(),
   active: z.boolean().optional(),
   permissions: z.record(z.string(), z.boolean()).optional(),
@@ -43,7 +43,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         data: {
           name: body.name,
           email: body.email?.toLowerCase(),
-          mbEmail: body.mbEmail === null ? null : body.mbEmail?.toLowerCase(),
+          mbEmail: body.mbEmail?.trim().toLowerCase() || null,
           role: body.role,
           active: body.active,
           passwordHash,
