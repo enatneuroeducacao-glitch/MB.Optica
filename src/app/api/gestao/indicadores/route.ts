@@ -19,7 +19,7 @@ const stockQuantity=(product:any)=>{
 
 export async function GET(){
   try{
-    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "relatorios");
+    await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "financeiro");
     const now=new Date();
     const today=startOfBusinessDay(now);
     const tomorrow=new Date(today.getTime()+24*60*60*1000);
