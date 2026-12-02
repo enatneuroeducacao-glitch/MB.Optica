@@ -74,7 +74,7 @@ export const API_PERMISSIONS: Record<string, string> = {
   "/api/fiscal/validacao/venda":"vendas",
   "/api/fiscal/homologacao":"configuracoes",
   "/api/migration":"migracao",
-  "/api/gestao/indicadores":"relatorios",
+  "/api/gestao/indicadores":"financeiro",
   "/api/reports/monthly-target":"relatorios",
   "/api/site-sync/status":"configuracoes",
 };
