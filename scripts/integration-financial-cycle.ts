@@ -171,13 +171,29 @@ async function main() {
   assert(saleStockMovements.length===1&&saleStockLinks.length===1&&saleStockLinks[0].lotId===lot.id&&Math.abs(money(saleStockLinks[0].quantity)-1)<.01,"rastreabilidade do lote na saída por venda");
 
   for (const [index, method] of [[0, pix], [1, card]] as const) {
+    const settlementPayload = {
+      action: "SETTLE_ACCOUNT",
+      accountId: sale.body.accounts[index].id,
+      amount: 40,
+      methodId: method.id,
+      reference: "CI-" + index,
+      idempotencyKey: "CI-SETTLE-" + suffix + "-" + index
+    };
     const settled = await api("/api/financeiro", {
-      method: "POST", headers, body: JSON.stringify({
-        action: "SETTLE_ACCOUNT", accountId: sale.body.accounts[index].id,
-        amount: 40, methodId: method.id, reference: "CI-" + index
-      })
+      method: "POST", headers, body: JSON.stringify(settlementPayload)
     });
     assert(settled.body.account.status === "PAGO", "quitação da parcela " + (index + 1));
+
+    // Retrying the exact request must return the original settlement without
+    // creating a second payment, accounting event, or cash movement.
+    const retried = await api("/api/financeiro", {
+      method: "POST", headers, body: JSON.stringify(settlementPayload)
+    });
+    assert(retried.body.alreadyProcessed === true, "repetição idempotente da parcela " + (index + 1));
+    const settlementCount = await db.accountSettlement.count({
+      where: { idempotencyKey: settlementPayload.idempotencyKey }
+    });
+    assert(settlementCount === 1, "uma única liquidação persistida para a parcela " + (index + 1));
   }
 
   let finance = await api("/api/financeiro", { headers });
