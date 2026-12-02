@@ -94,7 +94,6 @@ export async function GET(){
         where:{closedAt:null},
         include:{movements:true},
         orderBy:{openedAt:"desc"},
-        take:10
       }),
       db.supplier.findMany({
         where:{active:true},

@@ -20,18 +20,18 @@ export async function GET(){
       db.account.findMany({where:{type:"PAGAR",status:{in:["PENDENTE","PARCIAL"]}},select:{amount:true,paidAmount:true}}),
       db.sale.findMany({where:{canceled:false,createdAt:{gte:today,lt:tomorrow}},select:{total:true,payments:{select:{amount:true,reversedAt:true}}}}),
       db.appointment.findMany({where:{scheduledAt:{gte:today,lt:tomorrow},status:{notIn:["CANCELADO","CONCLUIDO"]}},include:{customer:{select:{name:true}}},orderBy:{scheduledAt:"asc"},take:8}),
-      db.cashSession.findMany({where:{closedAt:null},include:{movements:true},orderBy:{openedAt:"desc"},take:5}),
+      db.cashSession.findMany({where:{closedAt:null},include:{movements:true},orderBy:{openedAt:"desc"}}),
       db.legacyRecord.count({where:{source:"BEEPSTART",targetEntity:"Product",status:"IMPORTED_SELECTIVELY"}})
     ]);
     // O saldo atual é definido pelos lotes não arquivados; movimentos são trilha histórica e podem conter registros legados sem vínculo.
     const stock=products.map((p:any)=>({quantity:p.lots.reduce((s:number,l:any)=>s+num(l.quantity),0),minimumStock:num(p.minimumStock),stockControlled:p.stockControlled}));
-    const controlledStock=stock.filter((p:any)=>p.stockControlled);
-    const lowStock=controlledStock.filter((p:any)=>p.quantity<=p.minimumStock).length;
+    const controlledStock=stock.filter((p:any)=>p.stockControlled!==false);
+    const lowStock=controlledStock.filter((p:any)=>p.quantity>0&&p.quantity<=p.minimumStock).length;
     const zeroStock=controlledStock.filter((p:any)=>p.quantity<=0).length;
     const salesToday=sales.reduce((s:number,x:any)=>s+num(x.total),0);
     const receivedToday=sales.flatMap((x:any)=>x.payments||[]).filter((p:any)=>!p.reversedAt).reduce((s:number,p:any)=>s+num(p.amount),0);
     const cashBalance=cashSessions.reduce((total:number,c:any)=>total+num(c.openingCash)+c.movements.filter((m:any)=>["ENTRADA","REFORCO"].includes(m.kind)).reduce((s:number,m:any)=>s+num(m.amount),0)-c.movements.filter((m:any)=>["SAIDA","SANGRIA"].includes(m.kind)).reduce((s:number,m:any)=>s+num(m.amount),0),0);
-    const overdue=await db.account.count({where:{status:{in:["PENDENTE","PARCIAL"]},dueDate:{lt:today}}});
+    const overdue=await db.account.count({where:{status:{in:["PENDENTE","PARCIAL"]},writtenOffAt:null,dueDate:{lt:today}}});
     const labRows=await db.opticalOrder.groupBy({by:["status"],where:{status:{in:["AGUARDANDO_LABORATORIO","EM_PRODUCAO","RECEBIDO","CONFERENCIA","RETORNO_GARANTIA","PRONTO"]}},_count:{_all:true}});
     const laboratory:Record<string,number>={}; labRows.forEach((r:any)=>{laboratory[r.status]=r._count._all});
     return NextResponse.json({customers,products:products.length,integratedProducts,orders:orders.length,receivables:outstanding(receivableRows),payables:outstanding(payableRows),salesToday,receivedToday,cashBalance,cashOpen:cashSessions.length>0,lowStock,zeroStock,overdue,appointmentsToday:appointments.length,appointments,recentOrders:orders,laboratory});

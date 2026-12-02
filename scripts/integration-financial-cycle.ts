@@ -106,6 +106,7 @@ async function main() {
   const cash = await db.paymentMethod.create({ data: { name: "CI Dinheiro " + suffix, isCash: true } });
   const pix = await db.paymentMethod.create({ data: { name: "CI Pix " + suffix, isCash: false } });
   const card = await db.paymentMethod.create({ data: { name: "CI Cartão " + suffix, isCash: false } });
+  const cardMachine = await db.cardMachine.create({ data: { name: "CI Maquininha " + suffix, active: true } });
 
   const opened = await api("/api/cash/session", {
     method: "POST", headers, body: JSON.stringify({ openingCash: 100, openingReason: "INICIO_EXPEDIENTE", notes: "Abertura automatizada do teste integrado" })
@@ -164,13 +165,29 @@ async function main() {
   assert(saleStockMovements.length===1&&saleStockLinks.length===1&&saleStockLinks[0].lotId===lot.id&&Math.abs(money(saleStockLinks[0].quantity)-1)<.01,"rastreabilidade do lote na saída por venda");
 
   for (const [index, method] of [[0, pix], [1, card]] as const) {
+    const settlementPayload = {
+      action: "SETTLE_ACCOUNT",
+      accountId: sale.body.accounts[index].id,
+      amount: 40,
+      method: method.name,
+      methodId: method.id,
+      reference: "CI-" + index,
+      idempotencyKey: "CI-SETTLEMENT-" + suffix + "-" + index,
+      ...(index === 1 ? { cardMachineId: cardMachine.id, cardInstallments: 1, cardFeeRate: 2.5 } : {})
+    };
     const settled = await api("/api/financeiro", {
-      method: "POST", headers, body: JSON.stringify({
-        action: "SETTLE_ACCOUNT", accountId: sale.body.accounts[index].id,
-        amount: 40, methodId: method.id, reference: "CI-" + index
-      })
+      method: "POST", headers, body: JSON.stringify(settlementPayload)
     });
     assert(settled.body.account.status === "PAGO", "quitação da parcela " + (index + 1));
+
+    // Repetir a mesma chave e o mesmo conteúdo deve retornar o resultado anterior,
+    // sem criar um segundo pagamento, movimento ou evento contábil.
+    const replay = await api("/api/financeiro", {
+      method: "POST", headers, body: JSON.stringify(settlementPayload)
+    });
+    assert(replay.body.alreadyProcessed === true, "repetição idempotente da parcela " + (index + 1));
+    const settlementPayments = await db.payment.count({ where: { saleId: sale.body.id, reversedAt: null } });
+    assert(settlementPayments === index + 2, "repetição não duplica pagamentos da venda");
   }
 
   let finance = await api("/api/financeiro", { headers });
@@ -246,8 +263,13 @@ async function main() {
       stock: [{ productId: product.id, quantity: 2 }]
     })
   });
-  const partialItemId = partialSale.body.items?.[0]?.id;
-  assert(partialItemId, "item da venda para devolução parcial");
+  assert(partialSale.body.id, "venda criada para devolução parcial");
+  const partialItem = await db.saleItem.findFirst({
+    where: { saleId: partialSale.body.id },
+    orderBy: { id: "asc" }
+  });
+  const partialItemId = partialItem?.id;
+  assert(partialItemId, "item persistido no banco para devolução parcial");
 
   await api("/api/payments", {
     method: "POST", headers, body: JSON.stringify({
