@@ -260,8 +260,13 @@ async function main() {
       stock: [{ productId: product.id, quantity: 2 }]
     })
   });
-  const partialItemId = partialSale.body.items?.[0]?.id;
-  assert(partialItemId, "item da venda para devolução parcial");
+  assert(partialSale.body.id, "venda criada para devolução parcial");
+  const partialItem = await db.saleItem.findFirst({
+    where: { saleId: partialSale.body.id },
+    orderBy: { id: "asc" }
+  });
+  const partialItemId = partialItem?.id;
+  assert(partialItemId, "item persistido no banco para devolução parcial");
 
   await api("/api/payments", {
     method: "POST", headers, body: JSON.stringify({
