@@ -246,8 +246,14 @@ async function main() {
       stock: [{ productId: product.id, quantity: 2 }]
     })
   });
-  const partialItemId = partialSale.body.items?.[0]?.id;
-  assert(partialItemId, "item da venda para devolução parcial");
+  const partialSaleRecord = await db.sale.findUnique({ where: { id: partialSale.body.id } });
+  const partialItem = await db.saleItem.findFirst({
+    where: { saleId: partialSale.body.id, organizationId: partialSaleRecord?.organizationId },
+    orderBy: { id: "asc" },
+  });
+  const partialItemId = partialItem?.id;
+  assert(partialItemId, "item persistido no banco para devolução parcial");
+  assert(partialItem?.organizationId === partialSaleRecord?.organizationId, "item e venda preservam a mesma organização");
 
   await api("/api/payments", {
     method: "POST", headers, body: JSON.stringify({
