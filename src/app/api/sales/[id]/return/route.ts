@@ -21,12 +21,22 @@ export async function POST(req:Request,{params}:{params:Promise<{id:string}>}){
       const sale=await tx.sale.findUnique({
         where:{id},
         include:{
-          items:true,
           accounts:{orderBy:{dueDate:"asc"}}
         }
       });
       if(!sale) throw new Error("Venda não encontrada");
       if(sale.canceled) throw new Error("Venda cancelada não aceita devolução parcial");
+
+      // Legacy records may have organizationId = null during the additive tenant rollout.
+      // A composite Prisma relation (saleId, organizationId) cannot join NULL = NULL.
+      // Query by both persisted keys explicitly so legacy and tenant-scoped sales work
+      // without weakening organization isolation.
+      const saleItems=await tx.saleItem.findMany({
+        where:{
+          saleId:sale.id,
+          organizationId:sale.organizationId
+        }
+      });
 
       const requested=new Map<string,number>();
       for(const item of b.items){
@@ -40,7 +50,7 @@ export async function POST(req:Request,{params}:{params:Promise<{id:string}>}){
       const returnLines:any[]=[];
 
       for(const [saleItemId,quantity] of requested){
-        const saleItem=sale.items.find(item=>item.id===saleItemId);
+        const saleItem=saleItems.find(item=>item.id===saleItemId);
         if(!saleItem) throw new Error("Item não pertence à venda");
 
         const previous=await tx.stockMovement.aggregate({
