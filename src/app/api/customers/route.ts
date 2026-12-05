@@ -24,16 +24,21 @@ export async function GET(req:Request){
     const url=new URL(req.url);
     const includeArchived=url.searchParams.get("includeArchived")==="1";
     const q=(url.searchParams.get("q")||"").trim();
-    const searchTerms=q.length>=2?[...new Set([q,q.toLowerCase(),q.toUpperCase()])]:[];
+    const searchValue=q.length>=2?q:null;
+    const digits=q.replace(/\\D/g,"");
     const tenant=await requireTenantRole(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO","LABORATORIO"],url.searchParams.get("organizationId"));
     const data=await db.customer.findMany({
       where:{
         organizationId:tenant.organizationId,
         ...(includeArchived?{}:{active:true}),
-        ...(searchTerms.length?{OR:searchTerms.flatMap(term=>[
-          {name:{contains:term}},
-          {cpfCnpj:{contains:term}}
-        ])}:{}),
+        ...(searchValue?{OR:[
+          {name:{contains:searchValue,mode:"insensitive"}},
+          {cpfCnpj:{contains:searchValue,mode:"insensitive"}},
+          {phone:{contains:searchValue,mode:"insensitive"}},
+          {whatsapp:{contains:searchValue,mode:"insensitive"}},
+          {email:{contains:searchValue,mode:"insensitive"}},
+          ...(digits.length>=4?[{cpfCnpj:{contains:digits}},{phone:{contains:digits}},{whatsapp:{contains:digits}}]:[])
+        ]}:{}),
       },
       orderBy:{name:"asc"},
       take:q.length>=2?50:500,

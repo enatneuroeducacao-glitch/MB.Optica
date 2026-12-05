@@ -12,9 +12,9 @@ export default function Clientes(){
  useEffect(()=>{if(!msg)return;const text=msg.trim();const lower=text.toLocaleLowerCase("pt-BR");const kind=/(não foi possível|falha|erro|inválid|obrigatório|selecione|informe|não encontrado|bloqueou|não confirmou|não foi registrado)/i.test(text)?"error":/(sucesso|atualizad|criad|registrad|concluíd|confirmad|salvo|arquivado|excluído|aberto|fechado)/i.test(text)?"success":"info";const href=/sessão|acesso|permissão/i.test(lower)?"/configuracoes":"/clientes";window.dispatchEvent(new CustomEvent("mb:notice",{detail:{title:kind==="error"?"Não foi possível concluir a operação — Clientes":kind==="success"?"Clientes — operação concluída":"Informação — Clientes",detail:text,kind,actionHref:kind==="error"?href:undefined,actionLabel:kind==="error"?(href==="/configuracoes"?"Verificar acesso e permissões":"Abrir clientes em nova aba"):undefined,code:kind==="error"?"CLIENTES_OPERATION":undefined}}));setMsg("");},[msg]);
 
  const checkDuplicates=async()=>{const r=await fetch("/api/customers/duplicates",{cache:"no-store"});const d=await r.json();if(r.ok){setDuplicates(d);setShowDuplicates(true)}else setMsg(d.error||"Erro ao verificar duplicidades.")};
- const load=async()=>{const r=await fetch("/api/customers"+(showArchived?"?includeArchived=1":""),{cache:"no-store"});const d=await r.json();if(r.status===401){window.location.href="/login";return}if(r.ok)setRows(d);else setMsg(d.error||"Erro ao carregar clientes.")};
- useEffect(()=>{load()},[showArchived]);
- useRealtimeRefresh(load,20000);
+ const load=async(term=search)=>{const params=new URLSearchParams();if(showArchived)params.set("includeArchived","1");if(term.trim().length>=2)params.set("q",term.trim());const suffix=params.toString();const r=await fetch("/api/customers"+(suffix?"?"+suffix:""),{cache:"no-store"});const d=await r.json();if(r.status===401){window.location.href="/login";return}if(r.ok)setRows(d);else setMsg(d.error||"Erro ao carregar clientes.")};
+ useEffect(()=>{const timer=window.setTimeout(()=>{void load(search)},250);return()=>window.clearTimeout(timer)},[search,showArchived]);
+ useRealtimeRefresh(()=>load(search),20000);
  const detail=async(id:string)=>{const r=await fetch("/api/customers/"+id);const d=await r.json();if(r.ok){setSelected(d);setLegacy(null);fetch("/api/customers/"+id+"/legacy-history",{cache:"no-store"}).then(x=>x.ok?x.json():null).then(x=>setLegacy(x)).catch(()=>{});setFieldErrors({});setForm({name:d.name,cpfCnpj:d.cpfCnpj||"",phone:d.phone||"",whatsapp:d.whatsapp||"",email:d.email||"",birthDate:d.birthDate?d.birthDate.slice(0,10):"",notes:d.notes||""})}else setMsg(d.error||"Erro ao abrir cliente.")};
  const save=async(e:React.FormEvent)=>{e.preventDefault();setMsg("");setFieldErrors({});const r=await fetch(selected?"/api/customers/"+selected.id:"/api/customers",{method:selected?"PATCH":"POST",headers:{"content-type":"application/json"},body:JSON.stringify(form)});const d=await r.json();if(r.status===401){window.location.href="/login";return}if(!r.ok){if(d.fields&&typeof d.fields==="object")setFieldErrors(d.fields);setMsg(d.error||"Verifique os campos destacados.");return}setOpen(false);setSelected(null);setForm(empty);await load();await detail(d.id)};
  const restoreCustomer=async()=>{
@@ -51,7 +51,7 @@ export default function Clientes(){
    setMsg("Receita excluída.");
    await detail(selected.id);
  };
- const filtered=rows.filter(c=>(c.name+" "+(c.cpfCnpj||"")+" "+(c.phone||"")+" "+(c.whatsapp||"")).toLowerCase().includes(search.toLowerCase()));
+ const filtered=rows;
  const fields=(obj:any,exclude:string[]=[])=>(Object.entries(obj).filter(([k])=>!exclude.includes(k)));
  return <section className="page">
  <div className="page-heading"><div><span className="eyebrow">CADASTRO</span><h1>Clientes</h1><p>Cadastro, contatos, endereços, receitas e histórico comercial.</p></div></div>
