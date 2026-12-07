@@ -3,14 +3,18 @@ import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
 import {Prisma} from "@prisma/client";
 import {writeAudit} from "@/lib/audit";
-import {requireRoleAndPermission} from "@/lib/auth";
+import {requireTenantRole} from "@/lib/tenant-auth";
+import {hasPermission} from "@/lib/permissions";
+import {isOwnerInstance} from "@/lib/subscription";
 import {enqueueAccountingEvent} from "@/lib/accounting-events";
 import {apiError} from "@/lib/api-error";
 
 export async function POST(req:Request){
   let idempotencyKey: string | null = null;
   try{
-    const actor=await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR"], "vendas");
+    const tenant=await requireTenantRole(["ADMIN","GERENTE","VENDEDOR"]);
+    if(!hasPermission(tenant.organizationRole,tenant.permissions,"vendas")) throw new Error("FORBIDDEN");
+    const actor={id:tenant.userId,role:tenant.organizationRole};
     const b=await req.json();
     const rawIdempotencyKey = req.headers.get("Idempotency-Key") || b.idempotencyKey;
     idempotencyKey = typeof rawIdempotencyKey === "string" && rawIdempotencyKey.trim().length >= 16 && rawIdempotencyKey.trim().length <= 128 ? rawIdempotencyKey.trim() : null;
@@ -47,9 +51,17 @@ export async function POST(req:Request){
     const result=await db.$transaction(async(tx)=>{
       const customer=await tx.customer.findUnique({where:{id:b.customerId}});
       if(!customer||!customer.active) throw new Error("Cliente não encontrado ou inativo");
+      if(customer.organizationId!==tenant.organizationId&&!(isOwnerInstance()&&customer.organizationId===null)){
+        throw new Error("Cliente não pertence à organização ativa.");
+      }
 
       const seller=await tx.user.findUnique({where:{id:b.sellerId}});
       if(!seller||!seller.active) throw new Error("Vendedor não encontrado ou inativo");
+      const sellerMembership=await tx.organizationMembership.findUnique({
+        where:{organizationId_userId:{organizationId:tenant.organizationId,userId:seller.id}},
+        select:{active:true,role:true}
+      });
+      if(!sellerMembership?.active) throw new Error("Vendedor não possui vínculo ativo com a organização.");
 
       let linkedOrder:any=null;
       if(b.orderId){
@@ -125,6 +137,9 @@ export async function POST(req:Request){
 
       const sale=await tx.sale.create({
         data:{idempotencyKey: idempotencyKey ?? undefined,
+          // Legacy customers remain unassigned until an approved data backfill;
+          // new tenant customers always carry their organization's id.
+          organizationId:customer.organizationId,
           customerId:customer.id,
           sellerId:seller.id,
           saleType,
@@ -409,8 +424,12 @@ export async function POST(req:Request){
 
 export async function GET(){
   try{
-    await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"], "vendas");
+    const tenant=await requireTenantRole(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"]);
+    if(!hasPermission(tenant.organizationRole,tenant.permissions,"vendas")) throw new Error("FORBIDDEN");
     const rows=await db.sale.findMany({
+      where:isOwnerInstance()
+        ? {OR:[{organizationId:tenant.organizationId},{organizationId:null}]}
+        : {organizationId:tenant.organizationId},
       orderBy:{createdAt:"desc"},
       take:100,
       include:{
