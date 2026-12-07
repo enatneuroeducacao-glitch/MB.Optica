@@ -19,7 +19,7 @@ export async function GET(){
       db.opticalOrder.findMany({include:{customer:{select:{name:true}},seller:{select:{name:true}},items:true,events:true},orderBy:{createdAt:"desc"},take:1000}),
       db.sale.findMany({include:{customer:{select:{name:true}},seller:{select:{name:true}},items:{include:{product:{select:{code:true,description:true}}}},payments:{include:{method:{select:{name:true}}}},accounts:true,fiscalDocument:true},orderBy:{createdAt:"desc"},take:1000}),
       db.account.findMany({include:{customer:{select:{name:true}},supplier:{select:{name:true}},sale:{select:{number:true}}}}),
-      db.accountSettlement.findMany({include:{account:{select:{type:true,description:true}}},orderBy:{paidAt:"desc"},take:2000}),
+      db.accountSettlement.findMany({orderBy:{paidAt:"desc"},take:2000}),
       db.cashSession.findMany({include:{movements:true},orderBy:{openedAt:"desc"},take:365}),
       db.stockMovement.findMany({include:{product:{select:{code:true,description:true,cost:true,salePrice:true}}},orderBy:{createdAt:"desc"},take:2000}),
       db.quote.findMany({include:{customer:{select:{name:true}},seller:{select:{name:true}},items:true,order:true},orderBy:{createdAt:"desc"},take:1000}),
@@ -31,6 +31,14 @@ export async function GET(){
       db.supplier.findMany({include:{products:{select:{id:true}}},orderBy:{name:"asc"}})
     ]);
 
+    // Resolve settlements by the required accountId instead of relying on a nullable
+    // composite Prisma relation (legacy rows may have organizationId = NULL).
+    const accountById = new Map(accounts.map((account:any)=>[account.id,account]));
+    const settlementsWithAccount = settlements.map((settlement:any)=>({
+      ...settlement,
+      account:accountById.get(settlement.accountId)||null
+    }));
+
     // Outubro/2026: o período integrado confirmado pelo responsável começa em 17/10.
     // Preserva os registros anteriores no banco, mas não os mistura ao faturamento desta integração.
     const isInConfirmedOctoberPeriod=(sale:any)=>{
@@ -40,8 +48,8 @@ export async function GET(){
     const activeSales=sales.filter((s:any)=>!s.canceled&&isInConfirmedOctoberPeriod(s));
     const saleTotal=activeSales.reduce((a:number,s:any)=>a+n(s.total),0);
     const saleCost=activeSales.reduce((a:number,s:any)=>a+s.items.reduce((x:number,i:any)=>x+n(i.unitCost)*n(i.quantity),0),0);
-    const paid=settlements.filter((x:any)=>x.account.type==="RECEBER").reduce((a:number,x:any)=>a+n(x.amount),0);
-    const payablePaid=settlements.filter((x:any)=>x.account.type==="PAGAR").reduce((a:number,x:any)=>a+n(x.amount),0);
+    const paid=settlementsWithAccount.filter((x:any)=>x.account?.type==="RECEBER").reduce((a:number,x:any)=>a+n(x.amount),0);
+    const payablePaid=settlementsWithAccount.filter((x:any)=>x.account?.type==="PAGAR").reduce((a:number,x:any)=>a+n(x.amount),0);
     const receivable=accounts.filter((a:any)=>a.type==="RECEBER"&&a.status!=="PAGO"&&a.status!=="CANCELADO").reduce((a:number,x:any)=>a+Math.max(0,n(x.amount)-n(x.paidAmount)),0);
     const payable=accounts.filter((a:any)=>a.type==="PAGAR"&&a.status!=="PAGO"&&a.status!=="CANCELADO").reduce((a:number,x:any)=>a+Math.max(0,n(x.amount)-n(x.paidAmount)),0);
     const cashSessionsOpen=cashSessions.filter((c:any)=>!c.closedAt);
@@ -134,7 +142,7 @@ export async function GET(){
       sales:{monthly,paymentMethods:Object.entries(paymentMap).map(([name,value])=>({name,value})),bySeller:Object.entries(sellerMap).map(([name,total])=>({name,total})),topItems},
       stock:{items:stock,lowStock,zeroStock,recentMovements:stockMovements.slice(0,100)},
       orders:{byStatus:orderStatus,recent:orders.slice(0,100).map((o:any)=>({number:o.number,status:o.status,customer:o.customer?.name||"Cliente não identificado",seller:o.seller?.name||"",laboratory:o.laboratory||"",dueDate:o.dueDate,createdAt:o.createdAt}))},
-      finance:{accounts:accounts.slice(0,300),settlements:settlements.slice(0,300),cashSessions:cashSessions.slice(0,90),timeTracking:{enabled:storeSettings?.timeTrackingEnabled??true,shiftStartTime:storeSettings?.shiftStartTime||"09:00",shiftEndTime:storeSettings?.shiftEndTime||"18:00",timezone:storeSettings?.timezone||"America/Sao_Paulo"}},
+      finance:{accounts:accounts.slice(0,300),settlements:settlementsWithAccount.slice(0,300),cashSessions:cashSessions.slice(0,90),timeTracking:{enabled:storeSettings?.timeTrackingEnabled??true,shiftStartTime:storeSettings?.shiftStartTime||"09:00",shiftEndTime:storeSettings?.shiftEndTime||"18:00",timezone:storeSettings?.timezone||"America/Sao_Paulo"}},
       customers:{new30:customers.filter((c:any)=>c.createdAt>=thirtyDaysAgo).length,active:customers.filter((c:any)=>c.active).length,withPhone:customers.filter((c:any)=>c.phone).length,withoutDocument:customers.filter((c:any)=>!c.cpfCnpj).length},
       quotes:{open:quotes.filter((q:any)=>q.status==="ABERTO").length,expired:quotes.filter((q:any)=>q.status==="ABERTO"&&q.validUntil&&q.validUntil<today).length,converted:quotes.filter((q:any)=>q.order).length},
       prescriptions:{total:prescriptions.length,valid:prescriptions.filter((p:any)=>!p.validUntil||p.validUntil>=today).length,expired:prescriptions.filter((p:any)=>p.validUntil&&p.validUntil<today).length},
