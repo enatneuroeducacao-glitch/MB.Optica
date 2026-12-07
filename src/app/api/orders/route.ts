@@ -1,13 +1,23 @@
 import {NextResponse} from "next/server";
 import {db} from "@/lib/db";
 import {writeAudit} from "@/lib/audit";
-import {requireRoleAndPermission} from "@/lib/auth";
+import {requireTenantRole} from "@/lib/tenant-auth";
+import {hasPermission} from "@/lib/permissions";
+import {isOwnerInstance} from "@/lib/subscription";
 import {apiError} from "@/lib/api-error";
+
+function orderScope(organizationId:string){
+  return isOwnerInstance()
+    ? {OR:[{organizationId},{organizationId:null}]}
+    : {organizationId};
+}
 
 export async function GET(){
   try{
-    await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","LABORATORIO"], "pedidos");
+    const tenant=await requireTenantRole(["ADMIN","GERENTE","VENDEDOR","LABORATORIO"]);
+    if(!hasPermission(tenant.organizationRole,tenant.permissions,"pedidos")) throw new Error("FORBIDDEN");
     const data=await db.opticalOrder.findMany({
+      where:orderScope(tenant.organizationId),
       include:{
         customer:true,
         prescription:true,
@@ -25,19 +35,21 @@ export async function GET(){
 
 export async function POST(req:Request){
   try{
-    const actor=await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR","LABORATORIO"], "pedidos");
+    const tenant=await requireTenantRole(["ADMIN","GERENTE","VENDEDOR","LABORATORIO"]);
+    if(!hasPermission(tenant.organizationRole,tenant.permissions,"pedidos")) throw new Error("FORBIDDEN");
     const b=await req.json();
     if(!b.customerId) throw new Error("customerId é obrigatório");
 
-    const customer=await db.customer.findUnique({where:{id:String(b.customerId),active:true}});
+    const customer=await db.customer.findFirst({where:{id:String(b.customerId),active:true,...orderScope(tenant.organizationId)} });
     if(!customer) throw new Error("Cliente não encontrado ou inativo");
     if(b.prescriptionId){
-      const prescription=await db.prescription.findUnique({where:{id:String(b.prescriptionId)}});
-      if(!prescription||prescription.customerId!==customer.id) throw new Error("Receita não pertence ao cliente");
+      const prescription=await db.prescription.findFirst({where:{id:String(b.prescriptionId),customerId:customer.id,...orderScope(tenant.organizationId)}});
+      if(!prescription) throw new Error("Receita não pertence ao cliente ou à organização ativa");
     }
     if(b.sellerId){
       const seller=await db.user.findUnique({where:{id:String(b.sellerId),active:true}});
-      if(!seller) throw new Error("Vendedor não encontrado ou inativo");
+      const membership=await db.organizationMembership.findUnique({where:{organizationId_userId:{organizationId:tenant.organizationId,userId:String(b.sellerId)}},select:{active:true}});
+      if(!seller||!membership?.active) throw new Error("Vendedor não encontrado ou sem vínculo ativo com a organização");
     }
 
     const initialStatus=String(b.status||"ORCAMENTO");
@@ -64,6 +76,7 @@ export async function POST(req:Request){
       const lastOrder=await tx.opticalOrder.aggregate({_max:{number:true}});
       const created=await tx.opticalOrder.create({
         data:{number:(lastOrder._max.number??0)+1,
+          organizationId:customer.organizationId??null,
           customerId:customer.id,
           prescriptionId:b.prescriptionId?String(b.prescriptionId):undefined,
           sellerId:b.sellerId?String(b.sellerId):undefined,
@@ -78,7 +91,7 @@ export async function POST(req:Request){
         },
         include:{items:true,events:true}
       });
-      await writeAudit(tx,{action:"CREATE",entity:"OpticalOrder",entityId:created.id,userId:actor.id,request:req,metadata:{customerId:created.customerId,total:created.total.toString(),items:created.items.length}});
+      await writeAudit(tx,{action:"CREATE",entity:"OpticalOrder",entityId:created.id,userId:tenant.userId,request:req,metadata:{customerId:created.customerId,total:created.total.toString(),items:created.items.length}});
       return created;
     });
     return NextResponse.json(order,{status:201});
