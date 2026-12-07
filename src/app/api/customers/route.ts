@@ -6,6 +6,7 @@ import {db} from "@/lib/db";
 import {requireTenantRole} from "@/lib/tenant-auth";
 import {writeAudit} from "@/lib/audit";
 import {apiError} from "@/lib/api-error";
+import {isOwnerInstance} from "@/lib/subscription";
 
 const optionalText=(max:number)=>z.preprocess((v)=>v===""?null:v,z.string().trim().max(max).nullable().optional());
 const optionalEmail=z.preprocess((v)=>v===""?null:v,z.string().trim().email().max(160).nullable().optional());
@@ -26,18 +27,28 @@ export async function GET(req:Request){
     const q=(url.searchParams.get("q")||"").trim();
     const searchTerms=q.length>=2?[...new Set([q,q.toLowerCase(),q.toUpperCase()])]:[];
     const tenant=await requireTenantRole(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO","LABORATORIO"],url.searchParams.get("organizationId"));
+    // Preserve access to pre-tenant customer records on the proprietary
+    // single-organization installation. Other tenants never see unassigned rows.
+    const legacyScope=isOwnerInstance()
+      ? {OR:[{organizationId:tenant.organizationId},{organizationId:null}]}
+      : {organizationId:tenant.organizationId};
+    const addressScope=isOwnerInstance()
+      ? {OR:[{organizationId:tenant.organizationId},{organizationId:null}]}
+      : {organizationId:tenant.organizationId};
     const data=await db.customer.findMany({
       where:{
-        organizationId:tenant.organizationId,
-        ...(includeArchived?{}:{active:true}),
-        ...(searchTerms.length?{OR:searchTerms.flatMap(term=>[
-          {name:{contains:term}},
-          {cpfCnpj:{contains:term}}
-        ])}:{}),
+        AND:[
+          legacyScope,
+          includeArchived?{}:{active:true},
+          ...(searchTerms.length?[{OR:searchTerms.flatMap(term=>[
+            {name:{contains:term}},
+            {cpfCnpj:{contains:term}}
+          ])}]:[])
+        ]
       },
       orderBy:{name:"asc"},
       take:q.length>=2?50:500,
-      include:{addresses:{where:{organizationId:tenant.organizationId}},_count:{select:{orders:true,sales:true,prescriptions:true,accounts:true}}}
+      include:{addresses:{where:addressScope},_count:{select:{orders:true,sales:true,prescriptions:true,accounts:true}}}
     });
     return NextResponse.json(data);
   }catch(error){return apiError(error,"Não foi possível carregar os clientes.");}
