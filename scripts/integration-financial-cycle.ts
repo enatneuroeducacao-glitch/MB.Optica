@@ -300,6 +300,28 @@ async function main() {
   currentLot = await db.stockLot.findUnique({ where: { id: lot.id } });
   assert(money(currentLot?.quantity) === 8, "baixa de estoque da devolução parcial");
 
+  const partialStockMovements = await db.stockMovement.findMany({
+    where: {
+      reference: "VENDA",
+      referenceId: partialSale.body.id,
+      productId: product.id,
+      type: "SAIDA"
+    }
+  });
+  const partialStockLinks = await db.stockMovementLot.findMany({
+    where: {
+      movementId: { in: partialStockMovements.map(m => m.id) },
+      organizationId: persistedPartialSale.organizationId
+    }
+  });
+  assert(
+    partialStockMovements.length === 1 &&
+    partialStockLinks.length === 1 &&
+    partialStockLinks[0].lotId === lot.id &&
+    Math.abs(money(partialStockLinks[0].quantity) - 2) < .01,
+    "vínculo do lote persiste na saída da venda parcial, inclusive com organização legada"
+  );
+
   const partialReturn = await api("/api/sales/" + partialSale.body.id + "/return", {
     method: "POST", headers, body: JSON.stringify({
       reason: "Teste integrado de devolução parcial",
