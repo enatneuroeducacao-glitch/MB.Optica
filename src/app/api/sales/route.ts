@@ -440,9 +440,9 @@ export async function GET(){
       }
     });
 
-    const customerIds=Array.from(new Set(rows.map((sale:any)=>sale.customerId).filter(Boolean)));
-    const sellerIds=Array.from(new Set(rows.map((sale:any)=>sale.sellerId).filter(Boolean)));
-    const orderIds=Array.from(new Set(rows.map((sale:any)=>sale.orderId).filter(Boolean)));
+    const customerIds=Array.from(new Set<string>(rows.map((sale:any)=>sale.customerId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
+    const sellerIds=Array.from(new Set<string>(rows.map((sale:any)=>sale.sellerId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
+    const orderIds=Array.from(new Set<string>(rows.map((sale:any)=>sale.orderId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
     const saleIds=rows.map((sale:any)=>sale.id);
     const [customers,sellers,orders,items]=await Promise.all([
       customerIds.length?db.customer.findMany({where:{id:{in:customerIds}},select:{id:true,name:true,cpfCnpj:true,phone:true}}):Promise.resolve([]),
@@ -450,7 +450,7 @@ export async function GET(){
       orderIds.length?db.opticalOrder.findMany({where:{id:{in:orderIds}},select:{id:true,number:true,status:true}}):Promise.resolve([]),
       saleIds.length?db.saleItem.findMany({where:{saleId:{in:saleIds}}}):Promise.resolve([])
     ]);
-    const productIds=Array.from(new Set(items.map((item:any)=>item.productId).filter(Boolean)));
+    const productIds=Array.from(new Set<string>(items.map((item:any)=>item.productId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
     const products=productIds.length?await db.product.findMany({where:{id:{in:productIds}},select:{id:true,code:true,description:true}}):[];
     const customerById=new Map(customers.map((customer:any)=>[customer.id,customer]));
     const sellerById=new Map(sellers.map((seller:any)=>[seller.id,seller]));
