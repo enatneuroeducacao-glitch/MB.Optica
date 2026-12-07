@@ -17,7 +17,7 @@ export async function GET(){
       db.customer.findMany({select:{id:true,name:true,cpfCnpj:true,phone:true,active:true,createdAt:true}}),
       db.product.findMany({include:{category:{select:{name:true}},supplier:{select:{name:true}},lots:{where:{archived:false},select:{quantity:true}}}}),
       db.opticalOrder.findMany({include:{customer:{select:{name:true}},seller:{select:{name:true}},items:true,events:true},orderBy:{createdAt:"desc"},take:1000}),
-      db.sale.findMany({include:{customer:{select:{name:true}},seller:{select:{name:true}},items:{include:{product:{select:{code:true,description:true}}}},payments:{include:{method:{select:{name:true}}}},accounts:true,fiscalDocument:true},orderBy:{createdAt:"desc"},take:1000}),
+      db.sale.findMany({include:{payments:{include:{method:{select:{name:true}}}},accounts:true,fiscalDocument:true},orderBy:{createdAt:"desc"},take:1000}),
       db.account.findMany({include:{customer:{select:{name:true}},supplier:{select:{name:true}},sale:{select:{number:true}}}}),
       db.accountSettlement.findMany({orderBy:{paidAt:"desc"},take:2000}),
       db.cashSession.findMany({include:{movements:true},orderBy:{openedAt:"desc"},take:365}),
@@ -30,6 +30,34 @@ export async function GET(){
       db.user.findMany({select:{id:true,name:true,email:true,role:true,active:true,lastLoginAt:true}}),
       db.supplier.findMany({include:{products:{select:{id:true}}},orderBy:{name:"asc"}})
     ]);
+
+    // Hydrate legacy sales and their items by scalar IDs. Nullable organizationId
+    // values make composite Prisma relations unreliable for old single-store rows.
+    const reportCustomerIds=Array.from(new Set<string>(sales.map((sale:any)=>sale.customerId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
+    const reportSellerIds=Array.from(new Set<string>(sales.map((sale:any)=>sale.sellerId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
+    const reportSaleIds=sales.map((sale:any)=>sale.id);
+    const [reportCustomers,reportSellers,reportSaleItems]=await Promise.all([
+      reportCustomerIds.length?db.customer.findMany({where:{id:{in:reportCustomerIds}},select:{id:true,name:true}}):Promise.resolve([]),
+      reportSellerIds.length?db.user.findMany({where:{id:{in:reportSellerIds}},select:{id:true,name:true}}):Promise.resolve([]),
+      reportSaleIds.length?db.saleItem.findMany({where:{saleId:{in:reportSaleIds}}}):Promise.resolve([])
+    ]);
+    const reportProductIds=Array.from(new Set<string>(reportSaleItems.map((item:any)=>item.productId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
+    const reportProducts=reportProductIds.length?await db.product.findMany({where:{id:{in:reportProductIds}},select:{id:true,code:true,description:true}}):[];
+    const reportCustomerById=new Map(reportCustomers.map((customer:any)=>[customer.id,customer]));
+    const reportSellerById=new Map(reportSellers.map((seller:any)=>[seller.id,seller]));
+    const reportProductById=new Map(reportProducts.map((product:any)=>[product.id,product]));
+    const reportItemsBySale=new Map<string,any[]>();
+    for(const item of reportSaleItems){
+      const list=reportItemsBySale.get(item.saleId)||[];
+      list.push({...item,product:item.productId?reportProductById.get(item.productId)||null:null});
+      reportItemsBySale.set(item.saleId,list);
+    }
+    const salesWithDetails=sales.map((sale:any)=>({
+      ...sale,
+      customer:sale.customerId?reportCustomerById.get(sale.customerId)||null:null,
+      seller:reportSellerById.get(sale.sellerId)||null,
+      items:reportItemsBySale.get(sale.id)||[]
+    }));
 
     // Resolve settlements by the required accountId instead of relying on a nullable
     // composite Prisma relation (legacy rows may have organizationId = NULL).
@@ -45,7 +73,7 @@ export async function GET(){
       const date=new Date(sale.createdAt);
       return startOfBusinessDay(date).getTime()>=Date.UTC(2026,9,17,3);
     };
-    const activeSales=sales.filter((s:any)=>!s.canceled&&isInConfirmedOctoberPeriod(s));
+    const activeSales=salesWithDetails.filter((s:any)=>!s.canceled&&isInConfirmedOctoberPeriod(s));
     const saleTotal=activeSales.reduce((a:number,s:any)=>a+n(s.total),0);
     const saleCost=activeSales.reduce((a:number,s:any)=>a+s.items.reduce((x:number,i:any)=>x+n(i.unitCost)*n(i.quantity),0),0);
     const paid=settlementsWithAccount.filter((x:any)=>x.account?.type==="RECEBER").reduce((a:number,x:any)=>a+n(x.amount),0);
@@ -95,7 +123,7 @@ export async function GET(){
         push("ATENÇÃO","CAIXA","Fechamento da sessão de caixa diverge do saldo calculado em "+("R$ "+Math.abs(difference).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2}))+". Revise as movimentações e a justificativa do fechamento.","CashSession",session.id);
       }
       session.movements.forEach((movement:any)=>{
-        if(movement.referenceId&&/^Pagamento da venda\b/i.test(String(movement.description||""))&&!sales.some((sale:any)=>sale.id===movement.referenceId)){
+        if(movement.referenceId&&/^Pagamento da venda\b/i.test(String(movement.description||""))&&!salesWithDetails.some((sale:any)=>sale.id===movement.referenceId)){
           push("CRÍTICO","CAIXA","Movimentação de caixa aponta para uma venda de origem inexistente: "+movement.description,"CashMovement",movement.id);
         }
       });
@@ -110,7 +138,7 @@ export async function GET(){
       if(n(a.paidAmount)>n(a.amount)+0.01)push("CRÍTICO","FINANCEIRO","Conta com pagamento superior ao valor: "+a.description,"Account",a.id);
       if(a.dueDate<today&&a.status!=="PAGO"&&a.status!=="CANCELADO"&&!a.writtenOffAt)push("ATENÇÃO","VENCIMENTO","Título vencido: "+a.description,"Account",a.id);
     });
-    sales.forEach((s:any)=>{
+    salesWithDetails.forEach((s:any)=>{
       const itemTotal=s.items.reduce((a:number,i:any)=>a+n(i.total),0);
       if(!s.canceled&&Math.abs(itemTotal+n(s.surcharge)-n(s.discount)-n(s.total))>0.05)push("CRÍTICO","VENDA","Total da venda #"+s.number+" não confere com os itens","Sale",s.id);
       if(!s.canceled)(s.items||[]).forEach((item:any)=>{
