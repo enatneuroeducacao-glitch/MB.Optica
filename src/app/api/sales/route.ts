@@ -11,8 +11,16 @@ export async function POST(req:Request){
   try{
     const actor=await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR"], "vendas");
     const b=await req.json();
+    const rawIdempotencyKey = req.headers.get("Idempotency-Key") || b.idempotencyKey;
+    const idempotencyKey = typeof rawIdempotencyKey === "string" && rawIdempotencyKey.trim().length >= 16 && rawIdempotencyKey.trim().length <= 128 ? rawIdempotencyKey.trim() : null;
+    if (rawIdempotencyKey && !idempotencyKey) throw new Error("Chave de requisição inválida.");
+    if (idempotencyKey) {
+      const previous = await db.sale.findUnique({ where: { idempotencyKey }, include: { items: true, accounts: true, payments: true } });
+      if (previous) return NextResponse.json({ ...previous, replayed: true }, { status: 200 });
+    }
     if(!b.customerId) throw new Error("customerId é obrigatório");
     if(!b.sellerId) throw new Error("sellerId é obrigatório");
+    if (actor.role === "VENDEDOR" && String(b.sellerId) !== actor.id) throw new Error("Vendedor não pode registrar venda em nome de outro usuário.");
     if(!Array.isArray(b.items)||b.items.length===0) throw new Error("A venda precisa ter itens");
     const saleTypes=["BALCAO","PEDIDO_OPTICO","ENCOMENDA","SERVICO","PRODUTOS","ARMACAO_ADAPTACAO"];
     const saleType=String(b.saleType||"BALCAO");
@@ -114,9 +122,8 @@ export async function POST(req:Request){
         }
       }
 
-      const lastSale=await tx.sale.aggregate({_max:{number:true}});
       const sale=await tx.sale.create({
-        data:{number:(lastSale._max.number??0)+1,
+        data:{idempotencyKey: idempotencyKey ?? undefined,
           customerId:customer.id,
           sellerId:seller.id,
           saleType,
@@ -387,10 +394,15 @@ export async function POST(req:Request){
 
     return NextResponse.json({...result,siteSync:{queued:true}},{status:201});
   }catch(error){
+    if (idempotencyKey && error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2002" || error.code === "P2034")) {
+      const previous = await db.sale.findUnique({ where: { idempotencyKey }, include: { items: true, accounts: true, payments: true } }).catch(() => null);
+      if (previous) return NextResponse.json({ ...previous, replayed: true }, { status: 200 });
+    }
     if(error instanceof Error && (error.message==="UNAUTHORIZED" || error.message==="FORBIDDEN")){
       return apiError(error,"Não foi possível registrar a venda.");
     }
-    return NextResponse.json({error:"Não foi possível registrar a venda."},{status:400});
+    console.error("[sales] Sale creation failed", { errorName: error instanceof Error ? error.name : "UnknownError", code: error instanceof Prisma.PrismaClientKnownRequestError ? error.code : undefined, message: error instanceof Error ? error.message : "Unknown error" });
+    return NextResponse.json({error: error instanceof Error && !error.message.startsWith("P") ? error.message : "Não foi possível registrar a venda."},{status:400});
   }
 }
 
