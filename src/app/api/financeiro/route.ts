@@ -303,7 +303,7 @@ export async function POST(req:Request){
       const accountId=String(b.accountId||""); const amount=Number(b.amount);
       const idempotencyKey=String(b.idempotencyKey||"").trim();
       requestedIdempotencyKey=idempotencyKey;
-      if(!idempotencyKey||idempotencyKey.length>128) throw new Error("Chave de segurança da liquidação ausente. Atualize a tela e tente novamente.");
+      if(!idempotencyKey||idempotencyKey.length>128) return NextResponse.json({error:"Chave de segurança da liquidação ausente. Atualize a tela e tente novamente."},{status:400});
       if(!accountId||!Number.isFinite(amount)||amount<=0) throw new Error("Conta e valor são obrigatórios");
       const cardMachineId=String(b.cardMachineId||"");const isCard=/cartão|cartao/i.test(String(b.method||""));const cardInstallments=Number(b.cardInstallments);const cardFeeRate=Number(b.cardFeeRate);
       if(isCard&&(!cardMachineId||!Number.isInteger(cardInstallments)||cardInstallments<1||!Number.isFinite(cardFeeRate)||cardFeeRate<0||cardFeeRate>100))throw new Error("Dados do cartão inválidos: maquininha, parcelas e taxa de 0 a 100% são obrigatórios");
