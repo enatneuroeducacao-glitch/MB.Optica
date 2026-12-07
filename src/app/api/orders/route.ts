@@ -63,7 +63,7 @@ export async function POST(req:Request){
       const unitPrice=Number(item.unitPrice??0);
       if(!Number.isFinite(quantity)||quantity<=0) throw new Error("Quantidade de item inválida");
       if(!Number.isFinite(unitPrice)||unitPrice<0) throw new Error("Preço de item inválido");
-      return {productId:item.productId?String(item.productId):undefined,description:String(item.description||"Item óptico").trim(),kind:String(item.kind||"OUTRO").trim(),eye:item.eye?String(item.eye).trim():undefined,quantity,unitPrice};
+      return {organizationId:customer.organizationId??null,productId:item.productId?String(item.productId):undefined,description:String(item.description||"Item óptico").trim(),kind:String(item.kind||"OUTRO").trim(),eye:item.eye?String(item.eye).trim():undefined,quantity,unitPrice};
     });
     const subtotal=normalizedItems.reduce((sum:number,item:{quantity:number;unitPrice:number})=>sum+item.quantity*item.unitPrice,0);
     const discount=Number(b.discount??0);
