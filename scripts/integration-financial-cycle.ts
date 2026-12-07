@@ -270,8 +270,15 @@ async function main() {
       stock: [{ productId: product.id, quantity: 2 }]
     })
   });
-  const partialItemId = partialSale.body.items?.[0]?.id;
-  assert(partialItemId, "item da venda para devolução parcial");
+  // Read the persisted line from the database rather than relying on the
+  // POST response embedding nested Prisma relations. This verifies that the
+  // sale item was actually committed and supplies the real ID to the return.
+  const persistedPartialItem = partialSale.body.id
+    ? await db.saleItem.findFirst({ where: { saleId: partialSale.body.id }, orderBy: { id: "asc" } })
+    : null;
+  const partialItemId = persistedPartialItem?.id;
+  assert(partialSale.body.id, "venda para devolução parcial foi criada");
+  assert(partialItemId, "item da venda foi persistido para devolução parcial");
 
   await api("/api/payments", {
     method: "POST", headers, body: JSON.stringify({
