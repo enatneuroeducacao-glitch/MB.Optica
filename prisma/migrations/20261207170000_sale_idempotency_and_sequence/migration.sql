@@ -9,3 +9,11 @@ SELECT setval(
   COALESCE((SELECT MAX("number") FROM "Sale"), 1),
   EXISTS (SELECT 1 FROM "Sale")
 );
+
+-- Frame adaptation orders also used MAX(number)+1 in application code.
+-- Align their native sequence before switching inserts to the database default.
+SELECT setval(
+  pg_get_serial_sequence('"FrameAdaptationOrder"', 'number'),
+  COALESCE((SELECT MAX("number") FROM "FrameAdaptationOrder"), 1),
+  EXISTS (SELECT 1 FROM "FrameAdaptationOrder")
+);
