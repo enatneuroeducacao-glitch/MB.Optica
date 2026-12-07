@@ -114,10 +114,6 @@ export async function POST(req:Request){
 
         subtotal+=lineTotal;
         items.push({
-          // SaleItem uses a composite relation (saleId, organizationId).
-          // Persist the tenant key on every nested line so sale.items can
-          // resolve it and partial returns can validate the item correctly.
-          organizationId:customer.organizationId??null,
           productId:item.productId||undefined,
           description:String(item.description||"Item"),
           quantity,
