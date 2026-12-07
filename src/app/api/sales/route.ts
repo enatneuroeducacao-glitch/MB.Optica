@@ -144,9 +144,9 @@ export async function POST(req:Request){
 
       if(saleType==="ARMACAO_ADAPTACAO"){
         const service=b.frameAdaptation;
-        const lastFrameOrder=await tx.frameAdaptationOrder.aggregate({_max:{number:true}});
+        // The database sequence is concurrency-safe; never derive this number
+        // from MAX(number) inside an application transaction.
         await tx.frameAdaptationOrder.create({data:{
-          number:(lastFrameOrder._max.number??0)+1,
           saleId:sale.id,
           customerId:customer.id,
           prescriptionId:service.prescriptionId?String(service.prescriptionId):undefined,
