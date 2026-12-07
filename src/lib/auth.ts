@@ -9,7 +9,7 @@ import { enforceSubscriptionAccess } from "@/lib/subscription";
 export const AUTH_COOKIE = "mb_optica_session";
 const SESSION_HOURS = 12;
 
-type SessionPayload = JWTPayload & { userId: string; role: string; version: number; permissions?: Record<string, boolean> };
+type SessionPayload = JWTPayload & { userId: string; role: string; version: number; permissions?: Record<string, boolean>; mustChangePassword?: boolean };
 
 function secretKey() {
   const secret = process.env.AUTH_SECRET;
@@ -19,9 +19,9 @@ function secretKey() {
   return new TextEncoder().encode(secret);
 }
 
-export async function createSession(user: { id: string; role: string; sessionVersion: number; permissions?: unknown }) {
+export async function createSession(user: { id: string; role: string; sessionVersion: number; permissions?: unknown; mustChangePassword?: boolean }) {
   const permissions = effectivePermissions(user.role, user.permissions);
-  return new SignJWT({ userId: user.id, role: user.role, version: user.sessionVersion, permissions })
+  return new SignJWT({ userId: user.id, role: user.role, version: user.sessionVersion, permissions, mustChangePassword: user.mustChangePassword === true })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime(`${SESSION_HOURS}h`)
