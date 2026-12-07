@@ -287,7 +287,12 @@ async function main() {
     : null;
   const partialItemId = persistedPartialItem?.id;
   assert(partialSale.body.id, "venda para devolução parcial foi criada");
-  assert(persistedPartialSale, "venda persistida para devolução parcial");
+  // The local assert helper throws at runtime but does not act as a TypeScript
+  // assertion signature. Use an explicit guard so strict null checks can
+  // narrow this value before the persisted organizationId is accessed.
+  if (!persistedPartialSale) {
+    throw new Error("ASSERTION: venda persistida para devolução parcial");
+  }
   assert(partialItemId, "item da venda foi persistido com a mesma chave de organização");
   assert(persistedPartialItem?.organizationId === persistedPartialSale?.organizationId, "item e venda preservam a mesma organização");
 
