@@ -99,6 +99,15 @@ export async function middleware(request: NextRequest) {
   }
 
   const role = typeof verified.payload.role === "string" ? verified.payload.role : "";
+  if (verified.payload.mustChangePassword === true) {
+    const allowedFirstAccessApi = new Set(["/api/auth/me", "/api/auth/change-password", "/api/auth/logout"]);
+    if (pathname !== "/primeiro-acesso" && !allowedFirstAccessApi.has(pathname)) {
+      if (pathname.startsWith("/api/")) {
+        return NextResponse.json({ error: "Altere sua senha para continuar.", code: "PASSWORD_CHANGE_REQUIRED" }, { status: 403, headers: response.headers });
+      }
+      return NextResponse.redirect(new URL("/primeiro-acesso", request.url));
+    }
+  }
   if (pathname.startsWith("/api/")) {
       if (API_PUBLIC_AUTHENTICATED.has(pathname)) return response;
       if (pathname.startsWith("/api/platform/")) return response;
