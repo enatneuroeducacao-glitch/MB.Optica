@@ -83,7 +83,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
           },
         },
       });
-      return user;
+      return { ...user, role: nextRole, active: nextActive, permissions: body.permissions ?? membership.permissions };
     });
 
     return NextResponse.json({ user: updated });
