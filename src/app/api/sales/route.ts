@@ -433,17 +433,43 @@ export async function GET(){
       orderBy:{createdAt:"desc"},
       take:100,
       include:{
-        customer:{select:{id:true,name:true,cpfCnpj:true,phone:true}},
-        seller:{select:{id:true,name:true}},
-        order:{select:{id:true,number:true,status:true}},
-        items:{include:{product:{select:{id:true,code:true,description:true}}}},
         payments:{include:{method:{select:{id:true,name:true,isCash:true}},cardMachine:{select:{id:true,name:true}}},orderBy:{paidAt:"asc"}},
         accounts:{orderBy:{dueDate:"asc"}},
         fiscalDocument:true,
         frameAdaptationOrder:true
       }
     });
-    return NextResponse.json(rows);
+
+    const customerIds=Array.from(new Set(rows.map((sale:any)=>sale.customerId).filter(Boolean)));
+    const sellerIds=Array.from(new Set(rows.map((sale:any)=>sale.sellerId).filter(Boolean)));
+    const orderIds=Array.from(new Set(rows.map((sale:any)=>sale.orderId).filter(Boolean)));
+    const saleIds=rows.map((sale:any)=>sale.id);
+    const [customers,sellers,orders,items]=await Promise.all([
+      customerIds.length?db.customer.findMany({where:{id:{in:customerIds}},select:{id:true,name:true,cpfCnpj:true,phone:true}}):Promise.resolve([]),
+      sellerIds.length?db.user.findMany({where:{id:{in:sellerIds}},select:{id:true,name:true}}):Promise.resolve([]),
+      orderIds.length?db.opticalOrder.findMany({where:{id:{in:orderIds}},select:{id:true,number:true,status:true}}):Promise.resolve([]),
+      saleIds.length?db.saleItem.findMany({where:{saleId:{in:saleIds}}}):Promise.resolve([])
+    ]);
+    const productIds=Array.from(new Set(items.map((item:any)=>item.productId).filter(Boolean)));
+    const products=productIds.length?await db.product.findMany({where:{id:{in:productIds}},select:{id:true,code:true,description:true}}):[];
+    const customerById=new Map(customers.map((customer:any)=>[customer.id,customer]));
+    const sellerById=new Map(sellers.map((seller:any)=>[seller.id,seller]));
+    const orderById=new Map(orders.map((order:any)=>[order.id,order]));
+    const productById=new Map(products.map((product:any)=>[product.id,product]));
+    const itemsBySale=new Map<string,any[]>();
+    for(const item of items){
+      const list=itemsBySale.get(item.saleId)||[];
+      list.push({...item,product:item.productId?productById.get(item.productId)||null:null});
+      itemsBySale.set(item.saleId,list);
+    }
+    const hydrated=rows.map((sale:any)=>({
+      ...sale,
+      customer:sale.customerId?customerById.get(sale.customerId)||null:null,
+      seller:sellerById.get(sale.sellerId)||null,
+      order:sale.orderId?orderById.get(sale.orderId)||null:null,
+      items:itemsBySale.get(sale.id)||[]
+    }));
+    return NextResponse.json(hydrated);
   }catch(error){
     return apiError(error,"Não foi possível carregar as vendas.");
   }
