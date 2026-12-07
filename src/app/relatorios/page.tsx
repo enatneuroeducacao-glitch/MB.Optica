@@ -12,8 +12,23 @@ export default function Relatorios(){
 
  useEffect(()=>{const params=new URLSearchParams(window.location.search);const requested=params.get("aba");if(requested==="INCONSISTENCIAS"||requested==="INCONSISTÊNCIAS")setTab("INCONSISTÊNCIAS")},[]);
  useEffect(()=>{fetch("/api/migration/financial-summary",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(setLegacy).catch(()=>{})},[]);useEffect(()=>{fetch("/api/migration/financial-sales",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(setLegacySales).catch(()=>{})},[]);useEffect(()=>{fetch("/beepstart-historico-mensal.json",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(setHistoricalBilling).catch(()=>{})},[]);useEffect(()=>{fetch("/api/relatorios/historico-manual",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(x=>setManualHistorical(x?.entries||[])).catch(()=>{})},[]);
- useEffect(()=>{fetch("/api/relatorios",{cache:"no-store"}).then(r=>r.json()).then(setD)},[]);
+ const loadReports=async()=>{
+  setReportLoading(true);setReportError("");setReportRequestId("");
+  try{
+   const response=await fetch("/api/relatorios",{cache:"no-store"});
+   const payload=await response.json().catch(()=>null);
+   if(!response.ok||!payload||!payload.summary||!payload.sales){
+    setReportRequestId(String(payload?.requestId||""));
+    throw new Error(String(payload?.error||"O servidor não conseguiu consolidar os dados dos relatórios."));
+   }
+   setD(payload);
+  }catch(error){
+   setReportError(error instanceof Error?error.message:"Falha de comunicação ao carregar os relatórios.");
+  }finally{setReportLoading(false)}
+ };
+ useEffect(()=>{void loadReports()},[]);
  useEffect(()=>{fetch("/api/gestao/indicadores",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(setManagement).catch(()=>{})},[]);
+ if(!d&&reportError)return <section className="page"><div className="panel" role="alert"><div className="panel-heading"><div><span className="eyebrow">GESTÃO INTELIGENTE</span><h2>Não foi possível carregar os relatórios</h2><p>{reportError}</p>{reportRequestId&&<small>Referência técnica: {reportRequestId}</small>}</div></div><button className="primary" onClick={()=>void loadReports()} disabled={reportLoading}>{reportLoading?"Tentando novamente...":"Tentar novamente"}</button></div></section>;
  if(!d)return <section className="page"><div className="panel"><div className="panel-heading"><div><h2>Gerando relatórios...</h2><p>Consolidando todos os módulos.</p></div></div></div></section>;
  const s=d.summary,inc=d.inconsistencies||[];
  const reportPdf=()=>({
