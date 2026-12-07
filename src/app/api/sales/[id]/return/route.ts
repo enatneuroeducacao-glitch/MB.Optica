@@ -81,18 +81,30 @@ export async function POST(req:Request,{params}:{params:Promise<{id:string}>}){
               productId:saleItem.productId,
               type:"SAIDA"
             },
-            orderBy:{createdAt:"asc"},
-            include:{lotLinks:true}
+            orderBy:{createdAt:"asc"}
           });
+
+          // Query lot links by their persisted scalar keys. Prisma's nested
+          // relation include can omit NULL/NULL composite tenant joins for
+          // legacy records whose organizationId is null.
+          const lotLinks=movement
+            ? await tx.stockMovementLot.findMany({
+                where:{
+                  movementId:movement.id,
+                  organizationId:movement.organizationId
+                },
+                orderBy:{id:"asc"}
+              })
+            : [];
 
           const product=await tx.product.findUnique({where:{id:saleItem.productId}});
           if(!product||!product.active) throw new Error("Produto do item não encontrado");
 
           if(product.stockControlled){
-            if(!movement||movement.lotLinks.length===0) throw new Error("Item sem rastreabilidade de lote; devolução bloqueada");
+            if(!movement||lotLinks.length===0) throw new Error("Item sem rastreabilidade de lote; devolução bloqueada");
 
             let remainingToRestore=quantity;
-            for(const link of movement.lotLinks){
+            for(const link of lotLinks){
               if(remainingToRestore<=0) break;
               const originalReturned=await tx.stockMovementLot.aggregate({
                 where:{
