@@ -86,6 +86,12 @@ async function main() {
   const user = await db.user.create({
     data: { name: "CI Financial Test", email: `ci-${suffix}@mb-optica.local`, role: "ADMIN", active: true }
   });
+  const organization = await db.organization.create({
+    data: { name: "CI Financial Test Organization", slug: `ci-financial-${suffix}` }
+  });
+  await db.organizationMembership.create({
+    data: { organizationId: organization.id, userId: user.id, role: "ADMIN", active: true }
+  });
 
   const token = await new SignJWT({
     userId: user.id,
