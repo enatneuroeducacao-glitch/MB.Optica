@@ -8,9 +8,14 @@ import {enqueueAccountingEvent} from "@/lib/accounting-events";
 import {apiError} from "@/lib/api-error";
 
 export async function POST(req:Request){
+  let requestKey="";
   try{
     const actor=await requireRoleAndPermission(["ADMIN","GERENTE","VENDEDOR"], "vendas");
     const b=await req.json();
+    requestKey=String(req.headers.get("x-idempotency-key")||b.idempotencyKey||"").trim();
+    if(!requestKey||requestKey.length>100) throw new Error("Chave de segurança da venda inválida. Atualize a tela e tente novamente.");
+    const previous=await db.sale.findUnique({where:{idempotencyKey:requestKey},include:{items:true}});
+    if(previous) return NextResponse.json({...previous,idempotentReplay:true},{status:200});
     const rawIdempotencyKey = req.headers.get("Idempotency-Key") || b.idempotencyKey;
     const idempotencyKey = typeof rawIdempotencyKey === "string" && rawIdempotencyKey.trim().length >= 16 && rawIdempotencyKey.trim().length <= 128 ? rawIdempotencyKey.trim() : null;
     if (rawIdempotencyKey && !idempotencyKey) throw new Error("Chave de requisição inválida.");
