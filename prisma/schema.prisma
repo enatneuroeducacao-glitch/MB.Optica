@@ -589,6 +589,7 @@ model Sale {
   organizationId String? // Nullable during the additive multi-tenant rollout.
 id String @id @default(cuid())
 number Int @unique @default(autoincrement())
+idempotencyKey String? @unique
 customerId String?
 sellerId String
 saleType String @default("BALCAO")
