@@ -40,8 +40,10 @@ export async function GET(){
     const activeSales=sales.filter((s:any)=>!s.canceled&&isInConfirmedOctoberPeriod(s));
     const saleTotal=activeSales.reduce((a:number,s:any)=>a+n(s.total),0);
     const saleCost=activeSales.reduce((a:number,s:any)=>a+s.items.reduce((x:number,i:any)=>x+n(i.unitCost)*n(i.quantity),0),0);
-    const paid=settlements.filter((x:any)=>x.account.type==="RECEBER").reduce((a:number,x:any)=>a+n(x.amount),0);
-    const payablePaid=settlements.filter((x:any)=>x.account.type==="PAGAR").reduce((a:number,x:any)=>a+n(x.amount),0);
+    // Legacy settlements may remain after their source account was removed.
+    // Ignore orphaned settlements in category totals instead of crashing reports.
+    const paid=settlements.filter((x:any)=>x.account?.type==="RECEBER").reduce((a:number,x:any)=>a+n(x.amount),0);
+    const payablePaid=settlements.filter((x:any)=>x.account?.type==="PAGAR").reduce((a:number,x:any)=>a+n(x.amount),0);
     const receivable=accounts.filter((a:any)=>a.type==="RECEBER"&&a.status!=="PAGO"&&a.status!=="CANCELADO").reduce((a:number,x:any)=>a+Math.max(0,n(x.amount)-n(x.paidAmount)),0);
     const payable=accounts.filter((a:any)=>a.type==="PAGAR"&&a.status!=="PAGO"&&a.status!=="CANCELADO").reduce((a:number,x:any)=>a+Math.max(0,n(x.amount)-n(x.paidAmount)),0);
     const cashSessionsOpen=cashSessions.filter((c:any)=>!c.closedAt);
