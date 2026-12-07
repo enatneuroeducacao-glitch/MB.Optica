@@ -36,7 +36,7 @@ export async function GET(){
     const accountById = new Map(accounts.map((account:any)=>[account.id,account]));
     const settlementsWithAccount = settlements.map((settlement:any)=>({
       ...settlement,
-      account:accountById.get(settlement.accountId)||null
+      account:accountById.has(settlement.accountId)?{type:accountById.get(settlement.accountId).type,description:accountById.get(settlement.accountId).description}:null
     }));
 
     // Outubro/2026: o período integrado confirmado pelo responsável começa em 17/10.
