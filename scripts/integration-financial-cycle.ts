@@ -187,7 +187,8 @@ async function main() {
     const settled = await api("/api/financeiro", {
       method: "POST", headers, body: JSON.stringify({
         action: "SETTLE_ACCOUNT", accountId: sale.body.accounts[index].id,
-        amount: 40, methodId: method.id, reference: "CI-" + index
+        amount: 40, methodId: method.id, reference: "CI-" + index,
+        idempotencyKey: "CI-SETTLEMENT-" + suffix + "-" + index
       })
     });
     assert(settled.body.account.status === "PAGO", "quitação da parcela " + (index + 1));
