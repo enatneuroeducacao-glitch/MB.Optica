@@ -65,7 +65,7 @@ export async function POST(req:Request){
 
       let linkedOrder:any=null;
       if(b.orderId){
-        linkedOrder=await tx.opticalOrder.findUnique({where:{id:String(b.orderId)}});
+        linkedOrder=await tx.opticalOrder.findUnique({where:{id:String(b.orderId)},include:{items:true}});
         if(!linkedOrder) throw new Error("Pedido óptico não encontrado");
         if(linkedOrder.customerId!==customer.id) throw new Error("Pedido óptico não pertence ao cliente");
         if(linkedOrder.organizationId!==customer.organizationId){
@@ -81,7 +81,21 @@ export async function POST(req:Request){
 
       let subtotal=0;
       const items:any[]=[];
-      for(const item of b.items){
+      // For an optical-order sale, the order is the authoritative source of its
+      // line items. Do not rely on a potentially stale or incomplete browser payload.
+      const saleItemsInput=saleType==="PEDIDO_OPTICO"&&linkedOrder
+        ? linkedOrder.items.map((item:any)=>({
+            productId:item.productId||undefined,
+            description:item.description,
+            quantity:item.quantity,
+            unitPrice:item.unitPrice,
+            discount:0
+          }))
+        : b.items;
+      if(!Array.isArray(saleItemsInput)||saleItemsInput.length===0){
+        throw new Error("O pedido óptico selecionado não possui itens para importar. Confira os itens do pedido antes de finalizar a venda.");
+      }
+      for(const item of saleItemsInput){
         const quantity=Number(item.quantity);
         const unitPrice=Number(item.unitPrice);
         const itemDiscount=Number(item.discount||0);
