@@ -7,13 +7,28 @@ const money=(v:any)=>n(v).toLocaleString("pt-BR",{style:"currency",currency:"BRL
 const tabs=["VISÃO","SAÚDE DO FATURAMENTO","FATURAMENTO","MARGEM","CONTAS","INADIMPLÊNCIA","FORNECEDORES","VENDAS","ESTOQUE","INTELIGÊNCIA GERENCIAL","RELATÓRIO CONSOLIDADO","PEDIDOS","FINANCEIRO","CLIENTES","ORÇAMENTOS","PRESCRIÇÕES","AGENDA","FISCAL","AUDITORIA","FOLHA-PONTO","INCONSISTÊNCIAS"];
 const Card=({t,v,d}:{t:string;v:any;d?:string})=><div className="report-card"><span>{t}</span><strong>{v}</strong>{d&&<small>{d}</small>}</div>;
 export default function Relatorios(){
- const[d,setD]=useState<any>(null);const[legacy,setLegacy]=useState<any>(null);const[legacySales,setLegacySales]=useState<any>(null);const[historicalBilling,setHistoricalBilling]=useState<any>(null);const[manualHistorical,setManualHistorical]=useState<any[]>([]);const[management,setManagement]=useState<any>(null);const[tab,setTab]=useState("VISÃO");const[q,setQ]=useState("");const[showManualHistorical,setShowManualHistorical]=useState(false);const[manualForm,setManualForm]=useState({month:"",sales:"",total:"",notes:""});const[manualSaving,setManualSaving]=useState(false);const[manualError,setManualError]=useState("");const[timeFrom,setTimeFrom]=useState("");const[timeTo,setTimeTo]=useState("");const[selectedYear,setSelectedYear]=useState("all");const[selectedMonth,setSelectedMonth]=useState("all");
+ const[d,setD]=useState<any>(null);const[reportError,setReportError]=useState("");const[reportRequestId,setReportRequestId]=useState("");const[reportLoading,setReportLoading]=useState(false);const[legacy,setLegacy]=useState<any>(null);const[legacySales,setLegacySales]=useState<any>(null);const[historicalBilling,setHistoricalBilling]=useState<any>(null);const[manualHistorical,setManualHistorical]=useState<any[]>([]);const[management,setManagement]=useState<any>(null);const[tab,setTab]=useState("VISÃO");const[q,setQ]=useState("");const[showManualHistorical,setShowManualHistorical]=useState(false);const[manualForm,setManualForm]=useState({month:"",sales:"",total:"",notes:""});const[manualSaving,setManualSaving]=useState(false);const[manualError,setManualError]=useState("");const[timeFrom,setTimeFrom]=useState("");const[timeTo,setTimeTo]=useState("");const[selectedYear,setSelectedYear]=useState("all");const[selectedMonth,setSelectedMonth]=useState("all");
  useEffect(()=>{if(!manualError)return;const text=manualError.trim();const kind=/(não foi possível|falha|erro|inválid|obrigatório|máximo|ultrapassar|bloqueou|não encontrado)/i.test(text)?"error":"info";window.dispatchEvent(new CustomEvent("mb:notice",{detail:{title:kind==="error"?"Atenção — Relatórios":"Informação — Relatórios",detail:text,kind,actionHref:kind==="error"?"/relatorios":undefined,actionLabel:kind==="error"?"Abrir relatórios em nova aba":undefined,code:kind==="error"?"RELAT_RIOS_ERROR":undefined}}));setManualError("");},[manualError]);
 
  useEffect(()=>{const params=new URLSearchParams(window.location.search);const requested=params.get("aba");if(requested==="INCONSISTENCIAS"||requested==="INCONSISTÊNCIAS")setTab("INCONSISTÊNCIAS")},[]);
  useEffect(()=>{fetch("/api/migration/financial-summary",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(setLegacy).catch(()=>{})},[]);useEffect(()=>{fetch("/api/migration/financial-sales",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(setLegacySales).catch(()=>{})},[]);useEffect(()=>{fetch("/beepstart-historico-mensal.json",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(setHistoricalBilling).catch(()=>{})},[]);useEffect(()=>{fetch("/api/relatorios/historico-manual",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(x=>setManualHistorical(x?.entries||[])).catch(()=>{})},[]);
- useEffect(()=>{fetch("/api/relatorios",{cache:"no-store"}).then(r=>r.json()).then(setD)},[]);
+ const loadReports=async()=>{
+  setReportLoading(true);setReportError("");setReportRequestId("");
+  try{
+   const response=await fetch("/api/relatorios",{cache:"no-store"});
+   const payload=await response.json().catch(()=>null);
+   if(!response.ok||!payload||!payload.summary||!payload.sales){
+    setReportRequestId(String(payload?.requestId||""));
+    throw new Error(String(payload?.error||"O servidor não conseguiu consolidar os dados dos relatórios."));
+   }
+   setD(payload);
+  }catch(error){
+   setReportError(error instanceof Error?error.message:"Falha de comunicação ao carregar os relatórios.");
+  }finally{setReportLoading(false)}
+ };
+ useEffect(()=>{void loadReports()},[]);
  useEffect(()=>{fetch("/api/gestao/indicadores",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(setManagement).catch(()=>{})},[]);
+ if(!d&&reportError)return <section className="page"><div className="panel" role="alert"><div className="panel-heading"><div><span className="eyebrow">GESTÃO INTELIGENTE</span><h2>Não foi possível carregar os relatórios</h2><p>{reportError}</p>{reportRequestId&&<small>Referência técnica: {reportRequestId}</small>}</div></div><button className="primary" onClick={()=>void loadReports()} disabled={reportLoading}>{reportLoading?"Tentando novamente...":"Tentar novamente"}</button></div></section>;
  if(!d)return <section className="page"><div className="panel"><div className="panel-heading"><div><h2>Gerando relatórios...</h2><p>Consolidando todos os módulos.</p></div></div></div></section>;
  const s=d.summary,inc=d.inconsistencies||[];
  const reportPdf=()=>({

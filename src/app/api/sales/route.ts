@@ -65,9 +65,15 @@ export async function POST(req:Request){
 
       let linkedOrder:any=null;
       if(b.orderId){
-        linkedOrder=await tx.opticalOrder.findUnique({where:{id:String(b.orderId)}});
+        linkedOrder=await tx.opticalOrder.findUnique({where:{id:String(b.orderId)},include:{items:true}});
         if(!linkedOrder) throw new Error("Pedido óptico não encontrado");
         if(linkedOrder.customerId!==customer.id) throw new Error("Pedido óptico não pertence ao cliente");
+        if(linkedOrder.organizationId!==customer.organizationId){
+          throw new Error("O pedido óptico está vinculado a uma organização diferente da ficha do cliente. Atualize o pedido antes de finalizar a venda.");
+        }
+        if(linkedOrder.organizationId!==tenant.organizationId&&!(isOwnerInstance()&&linkedOrder.organizationId===null)){
+          throw new Error("Pedido óptico não pertence à organização ativa.");
+        }
         if(["CANCELADO","DEVOLVIDO"].includes(linkedOrder.status)) throw new Error("Pedido óptico não pode gerar venda");
         const existingSale=await tx.sale.findUnique({where:{orderId:linkedOrder.id}});
         if(existingSale) throw new Error("Pedido óptico já possui uma venda");
@@ -75,7 +81,21 @@ export async function POST(req:Request){
 
       let subtotal=0;
       const items:any[]=[];
-      for(const item of b.items){
+      // For an optical-order sale, the order is the authoritative source of its
+      // line items. Do not rely on a potentially stale or incomplete browser payload.
+      const saleItemsInput=saleType==="PEDIDO_OPTICO"&&linkedOrder
+        ? linkedOrder.items.map((item:any)=>({
+            productId:item.productId||undefined,
+            description:item.description,
+            quantity:item.quantity,
+            unitPrice:item.unitPrice,
+            discount:0
+          }))
+        : b.items;
+      if(!Array.isArray(saleItemsInput)||saleItemsInput.length===0){
+        throw new Error("O pedido óptico selecionado não possui itens para importar. Confira os itens do pedido antes de finalizar a venda.");
+      }
+      for(const item of saleItemsInput){
         const quantity=Number(item.quantity);
         const unitPrice=Number(item.unitPrice);
         const itemDiscount=Number(item.discount||0);
@@ -433,17 +453,43 @@ export async function GET(){
       orderBy:{createdAt:"desc"},
       take:100,
       include:{
-        customer:{select:{id:true,name:true,cpfCnpj:true,phone:true}},
-        seller:{select:{id:true,name:true}},
-        order:{select:{id:true,number:true,status:true}},
-        items:{include:{product:{select:{id:true,code:true,description:true}}}},
         payments:{include:{method:{select:{id:true,name:true,isCash:true}},cardMachine:{select:{id:true,name:true}}},orderBy:{paidAt:"asc"}},
         accounts:{orderBy:{dueDate:"asc"}},
         fiscalDocument:true,
         frameAdaptationOrder:true
       }
     });
-    return NextResponse.json(rows);
+
+    const customerIds=Array.from(new Set<string>(rows.map((sale:any)=>sale.customerId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
+    const sellerIds=Array.from(new Set<string>(rows.map((sale:any)=>sale.sellerId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
+    const orderIds=Array.from(new Set<string>(rows.map((sale:any)=>sale.orderId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
+    const saleIds=rows.map((sale:any)=>sale.id);
+    const [customers,sellers,orders,items]=await Promise.all([
+      customerIds.length?db.customer.findMany({where:{id:{in:customerIds}},select:{id:true,name:true,cpfCnpj:true,phone:true}}):Promise.resolve([]),
+      sellerIds.length?db.user.findMany({where:{id:{in:sellerIds}},select:{id:true,name:true}}):Promise.resolve([]),
+      orderIds.length?db.opticalOrder.findMany({where:{id:{in:orderIds}},select:{id:true,number:true,status:true}}):Promise.resolve([]),
+      saleIds.length?db.saleItem.findMany({where:{saleId:{in:saleIds}}}):Promise.resolve([])
+    ]);
+    const productIds=Array.from(new Set<string>(items.map((item:any)=>item.productId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
+    const products=productIds.length?await db.product.findMany({where:{id:{in:productIds}},select:{id:true,code:true,description:true}}):[];
+    const customerById=new Map(customers.map((customer:any)=>[customer.id,customer]));
+    const sellerById=new Map(sellers.map((seller:any)=>[seller.id,seller]));
+    const orderById=new Map(orders.map((order:any)=>[order.id,order]));
+    const productById=new Map(products.map((product:any)=>[product.id,product]));
+    const itemsBySale=new Map<string,any[]>();
+    for(const item of items){
+      const list=itemsBySale.get(item.saleId)||[];
+      list.push({...item,product:item.productId?productById.get(item.productId)||null:null});
+      itemsBySale.set(item.saleId,list);
+    }
+    const hydrated=rows.map((sale:any)=>({
+      ...sale,
+      customer:sale.customerId?customerById.get(sale.customerId)||null:null,
+      seller:sellerById.get(sale.sellerId)||null,
+      order:sale.orderId?orderById.get(sale.orderId)||null:null,
+      items:itemsBySale.get(sale.id)||[]
+    }));
+    return NextResponse.json(hydrated);
   }catch(error){
     return apiError(error,"Não foi possível carregar as vendas.");
   }

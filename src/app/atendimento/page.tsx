@@ -22,6 +22,21 @@ export default function Atendimento(){
  const [customerId,setCustomerId]=useState(""),[query,setQuery]=useState("");
  const todayISO=new Date().toISOString().slice(0,10);
  const [rx,setRx]=useState({...emptyRx}),[rxProfessional,setRxProfessional]=useState(""),[selectedPrescriptionId,setSelectedPrescriptionId]=useState("");
+ const updateRxField=(key:string,value:string)=>{
+  setRx((current:any)=>{
+   const next={...current,[key]:value};
+   if(key==="odDnp"||key==="oeDnp"){
+    const odRaw=String(next.odDnp??"").trim();
+    const oeRaw=String(next.oeDnp??"").trim();
+    const od=Number(odRaw.replace(",","."));
+    const oe=Number(oeRaw.replace(",","."));
+    next.pdTotal=odRaw!==""&&oeRaw!==""&&Number.isFinite(od)&&Number.isFinite(oe)
+      ?String(Number((od+oe).toFixed(2))).replace(".",",")
+      :"";
+   }
+   return next;
+  });
+ };
  const [quoteRx,setQuoteRx]=useState(""),[quoteItems,setQuoteItems]=useState<any[]>([newItem()]),[quoteDiscount,setQuoteDiscount]=useState("0"),[quoteSurcharge,setQuoteSurcharge]=useState("0"),[quoteEntry,setQuoteEntry]=useState("0"),[quotePayment,setQuotePayment]=useState(""),[quoteNotes,setQuoteNotes]=useState("");
  const [orderRx,setOrderRx]=useState(""),[orderItems,setOrderItems]=useState<any[]>([newItem()]),[laboratory,setLaboratory]=useState(""),[dueDate,setDueDate]=useState(""),[orderNotes,setOrderNotes]=useState("");
  const [manualOSOpen,setManualOSOpen]=useState(false),[manualOSQuantity,setManualOSQuantity]=useState("1");
@@ -159,8 +174,8 @@ export default function Atendimento(){
   <div className="workflow-tabs">{[["RECEITA","Receita","Cadastro OD/OE"],["ORCAMENTO","Orçamento","Itens e valores"],["PEDIDO","Pedido","Produção e entrega"],["LABORATORIO","Laboratório","Acompanhamento"]].map(x=><button type="button" key={x[0]} className={"workflow-tab "+(stage===x[0]?"active":"")} onClick={()=>{setStage(x[0]);setOpen(true)}}><b>{x[1]}</b><span>{x[2]}</span></button>)}</div>
 
   {stage==="RECEITA"&&<div className="panel workflow-panel"><button type="button" className="workflow-section-head" onClick={()=>setOpen(!open)}><span><b>Nova receita</b><small>Preenchimento suspenso como no PDV · OD primeiro, depois OE</small></span><strong>{open?"−":"+"}</strong></button>{open&&<div className="workflow-body sales-form">
-   <div className="sales-form-grid"><label>Profissional<input value={rxProfessional} onChange={e=>setRxProfessional(e.target.value)}/></label><label>Validade<input type="date" min={todayISO} value={rx.validUntil} onChange={e=>setRx({...rx,validUntil:e.target.value})}/><small className="workflow-search-hint">A validade deve ser hoje ou uma data futura.</small></label><label>DP Total<input value={rx.pdTotal} onChange={e=>setRx({...rx,pdTotal:e.target.value})}/></label><div className="sales-total-box"><span>Cliente</span><strong>{customer?.name||"—"}</strong></div></div>
-   <div className="workflow-eyes">{["od","oe"].map(side=><div className="panel workflow-eye" key={side}><h3>{side==="od"?"OD — OLHO DIREITO":"OE — OLHO ESQUERDO"}</h3><div className="sales-form-grid">{["Sphere","Cylinder","Axis","Add","Prism","Base","Dnp","Height"].map(k=>{const key=side+k;const lab:any={Sphere:"ESF",Cylinder:"CIL",Axis:"AX",Add:"ADD",Prism:"PRISMA",Base:"BASE",Dnp:"DNP",Height:"ALTURA"};return <label key={key}>{lab[k]}<input value={rx[key]} onChange={e=>setRx({...rx,[key]:e.target.value})}/></label>})}</div></div>)}</div>
+   <div className="sales-form-grid"><label>Profissional<input value={rxProfessional} onChange={e=>setRxProfessional(e.target.value)}/></label><label>Validade<input type="date" min={todayISO} value={rx.validUntil} onChange={e=>setRx({...rx,validUntil:e.target.value})}/><small className="workflow-search-hint">A validade deve ser hoje ou uma data futura.</small></label><label>DNP Total<input value={rx.pdTotal} readOnly inputMode="decimal" aria-label="DNP total calculada automaticamente"/></label><div className="sales-total-box"><span>Cliente</span><strong>{customer?.name||"—"}</strong></div></div>
+   <div className="workflow-eyes">{["od","oe"].map(side=><div className="panel workflow-eye" key={side}><h3>{side==="od"?"OD — OLHO DIREITO":"OE — OLHO ESQUERDO"}</h3><div className="sales-form-grid">{["Sphere","Cylinder","Axis","Add","Prism","Base","Dnp","Height"].map(k=>{const key=side+k;const lab:any={Sphere:"ESF",Cylinder:"CIL",Axis:"AX",Add:"ADD",Prism:"PRISMA",Base:"BASE",Dnp:"DNP",Height:"ALTURA"};return <label key={key}>{lab[k]}<input value={rx[key]} onChange={e=>updateRxField(key,e.target.value)}/></label>})}</div></div>)}</div>
    <label className="sales-wide">Observações<textarea rows={3} value={rx.notes} onChange={e=>setRx({...rx,notes:e.target.value})}/></label><div className="sales-actions"><button type="button" className="primary" disabled={!customerId} onClick={saveRx}>{selectedPrescriptionId?"Usar receita carregada e seguir →":"Salvar receita e seguir →"}</button></div>
   </div>}</div>}
 

@@ -3,17 +3,17 @@ export const revalidate=0;
 import {NextResponse} from "next/server";
 import {Prisma} from "@prisma/client";
 import {db} from "@/lib/db";
-import {requireRole} from "@/lib/auth";
+import {requireTenantRole} from "@/lib/tenant-auth";
+import {isOwnerInstance} from "@/lib/subscription";
 import {writeAudit} from "@/lib/audit";
 import {apiError} from "@/lib/api-error";
 
-const NUMERIC=["odSphere","odCylinder","odAxis","odAdd","odPrism","odDnp","odHeight","oeSphere","oeCylinder","oeAxis","oeAdd","oePrism","oeDnp","oeHeight","pdTotal"] as const;
+const NUMERIC=["odSphere","odCylinder","odAxis","odAdd","odPrism","odDnp","odHeight","oeSphere","oeCylinder","oeAxis","oeAdd","oePrism","oeDnp","oeHeight"] as const;
 
 function parseDecimal(value: unknown, field: string): Prisma.Decimal | undefined {
   if (value===undefined || value===null || value==="") return undefined;
   const raw=String(value).trim();
   if (!raw) return undefined;
-  // Em receitas ópticas, PL/PLANO significa grau zero (plano).
   if (/^pl(?:ano)?$/i.test(raw)) return new Prisma.Decimal(0);
   const normalized=raw.replace(",",".");
   const number=Number(normalized);
@@ -21,12 +21,35 @@ function parseDecimal(value: unknown, field: string): Prisma.Decimal | undefined
   return new Prisma.Decimal(normalized);
 }
 
+function customerScope(organizationId:string){
+  return isOwnerInstance()
+    ? {OR:[{organizationId},{organizationId:null}]}
+    : {organizationId};
+}
+
 export async function GET(req:Request){
  try{
-  await requireRole(["ADMIN","GERENTE","VENDEDOR"]);
-  const customerId=new URL(req.url).searchParams.get("customerId")||undefined;
-  const where=customerId?{customerId,customer:{active:true}}:{customer:{active:true}};
-  return NextResponse.json(await db.prescription.findMany({where,include:{customer:{select:{id:true,name:true,active:true,cpfCnpj:true}}},orderBy:{date:"desc"},take:100}));
+  const url=new URL(req.url);
+  const tenant=await requireTenantRole(["ADMIN","GERENTE","VENDEDOR"],url.searchParams.get("organizationId"));
+  const customerId=url.searchParams.get("customerId")||undefined;
+  const customers=await db.customer.findMany({
+    where:{active:true,...(customerId?{id:customerId}:{}),...customerScope(tenant.organizationId)},
+    select:{id:true,name:true,active:true,cpfCnpj:true}
+  });
+  const customerIds=customers.map(customer=>customer.id);
+  if(!customerIds.length)return NextResponse.json([]);
+  const prescriptions=await db.prescription.findMany({
+    where:{customerId:{in:customerIds},...customerScope(tenant.organizationId)},
+    orderBy:{date:"desc"},
+    take:100
+  });
+  const customerById=new Map(customers.map(customer=>[customer.id,customer]));
+  // Hydrate the customer by its scalar ID. This preserves legacy records whose
+  // organizationId is NULL and avoids NULL = NULL composite-relation behavior.
+  return NextResponse.json(prescriptions.map(prescription=>({
+    ...prescription,
+    customer:customerById.get(prescription.customerId)||null
+  })));
  }catch(error){
   return apiError(error,"Não foi possível carregar as receitas.");
  }
@@ -34,13 +57,12 @@ export async function GET(req:Request){
 
 export async function POST(req:Request){
  try{
-  const actor=await requireRole(["ADMIN","GERENTE","VENDEDOR"]);
+  const tenant=await requireTenantRole(["ADMIN","GERENTE","VENDEDOR"]);
   const b=await req.json();
-
   if(!b.customerId) throw new Error("customerId é obrigatório");
 
-  const customer=await db.customer.findUnique({
-    where:{id:String(b.customerId),active:true}
+  const customer=await db.customer.findFirst({
+    where:{id:String(b.customerId),active:true,...customerScope(tenant.organizationId)}
   });
   if(!customer) throw new Error("Cliente não encontrado ou inativo");
 
@@ -61,10 +83,15 @@ export async function POST(req:Request){
     const value=parseDecimal(b[field],field);
     if(value!==undefined) values[field]=value;
   }
+  // DNP total is always derived from the two monocular measurements.
+  if(values.odDnp!==undefined&&values.oeDnp!==undefined){
+    values.pdTotal=values.odDnp.plus(values.oeDnp);
+  }
 
   const data=await db.$transaction(async tx=>{
     const prescription=await tx.prescription.create({
       data:{
+        organizationId:customer.organizationId??null,
         customerId:customer.id,
         ...(b.professional?{professional:String(b.professional).trim()}:{}),
         ...(validUntil?{validUntil}:{}),
@@ -80,7 +107,7 @@ export async function POST(req:Request){
       action:"CREATE",
       entity:"Prescription",
       entityId:prescription.id,
-      userId:actor.id,
+      userId:tenant.userId,
       metadata:{customerId:customer.id},
       result:"SUCCESS"
     });

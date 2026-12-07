@@ -86,6 +86,12 @@ async function main() {
   const user = await db.user.create({
     data: { name: "CI Financial Test", email: `ci-${suffix}@mb-optica.local`, role: "ADMIN", active: true }
   });
+  const organization = await db.organization.create({
+    data: { name: "CI Financial Test Organization", slug: `ci-financial-${suffix}` }
+  });
+  await db.organizationMembership.create({
+    data: { organizationId: organization.id, userId: user.id, role: "ADMIN", active: true }
+  });
 
   const token = await new SignJWT({
     userId: user.id,
@@ -99,6 +105,16 @@ async function main() {
   const customer = await db.customer.create({
     data: { name: "CI Cliente Financeiro", cpfCnpj: `9${suffix.slice(-10)}`, active: true }
   });
+
+  const prescription = await api("/api/prescriptions", {
+    method: "POST", headers, body: JSON.stringify({
+      customerId: customer.id, professional: "CI Optometrista",
+      odDnp: "31", oeDnp: "32,5", pdTotal: "999"
+    })
+  });
+  assert(Math.abs(money(prescription.body.pdTotal) - 63.5) < .01, "DNP total calculada no servidor");
+  const prescriptionList = await api("/api/prescriptions?customerId=" + encodeURIComponent(customer.id), { headers });
+  assert(prescriptionList.body.some((item:any) => item.id === prescription.body.id), "receita recém-criada confirmada na consulta do cliente");
   const product = await db.product.create({
     data: { code: "CI-FIN-" + suffix, description: "Produto CI Financeiro", cost: 40, salePrice: 120, stockControlled: true, active: true }
   });
@@ -124,6 +140,10 @@ async function main() {
   assert(money(atomicSale.body.payments[0].amount) === 15, "valor do recebimento atômico");
   assert(await db.accountingEvent.findUnique({ where: { idempotencyKey: "PAYMENT_RECEIVED:" + atomicSale.body.payments[0].id } }), "evento contábil do recebimento atômico");
   assert(await db.cashMovement.findFirst({ where: { referenceId: atomicSale.body.id, kind: "ENTRADA", amount: 15 } }), "entrada no caixa do recebimento atômico");
+  const salesList = await api("/api/sales", { headers });
+  const atomicSaleListed = salesList.body.find((item:any) => item.id === atomicSale.body.id);
+  assert(atomicSaleListed?.customer?.name === customer.name && atomicSaleListed?.items?.length === 1, "venda legada exibe cliente e itens por ID");
+
   let atomicFinance = await api("/api/financeiro", { headers });
   assert(Math.abs(money(atomicFinance.body.summary.received) - 15) < .01, "financeiro reconhece recebimento da venda atômica");
   await api("/api/sales/" + atomicSale.body.id + "/cancel", {
@@ -167,11 +187,15 @@ async function main() {
     const settled = await api("/api/financeiro", {
       method: "POST", headers, body: JSON.stringify({
         action: "SETTLE_ACCOUNT", accountId: sale.body.accounts[index].id,
-        amount: 40, methodId: method.id, reference: "CI-" + index
+        amount: 40, methodId: method.id, reference: "CI-" + index,
+        idempotencyKey: "CI-SETTLEMENT-" + suffix + "-" + index
       })
     });
     assert(settled.body.account.status === "PAGO", "quitação da parcela " + (index + 1));
   }
+  const reports = await api("/api/relatorios", { headers });
+  assert(Array.isArray(reports.body?.finance?.settlements), "relatório financeiro carrega liquidações sem falhar em relações legadas");
+
 
   let finance = await api("/api/financeiro", { headers });
   const paymentAudit = await db.payment.findMany({ where: { saleId: sale.body.id }, include: { method: { select: { name: true } } } });
