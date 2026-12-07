@@ -273,12 +273,23 @@ async function main() {
   // Read the persisted line from the database rather than relying on the
   // POST response embedding nested Prisma relations. This verifies that the
   // sale item was actually committed and supplies the real ID to the return.
-  const persistedPartialItem = partialSale.body.id
-    ? await db.saleItem.findFirst({ where: { saleId: partialSale.body.id }, orderBy: { id: "asc" } })
+  const persistedPartialSale = partialSale.body.id
+    ? await db.sale.findUnique({ where: { id: partialSale.body.id }, select: { id: true, organizationId: true } })
+    : null;
+  const persistedPartialItem = persistedPartialSale
+    ? await db.saleItem.findFirst({
+        where: {
+          saleId: persistedPartialSale.id,
+          organizationId: persistedPartialSale.organizationId
+        },
+        orderBy: { id: "asc" }
+      })
     : null;
   const partialItemId = persistedPartialItem?.id;
   assert(partialSale.body.id, "venda para devolução parcial foi criada");
-  assert(partialItemId, "item da venda foi persistido para devolução parcial");
+  assert(persistedPartialSale, "venda persistida para devolução parcial");
+  assert(partialItemId, "item da venda foi persistido com a mesma chave de organização");
+  assert(persistedPartialItem?.organizationId === persistedPartialSale?.organizationId, "item e venda preservam a mesma organização");
 
   await api("/api/payments", {
     method: "POST", headers, body: JSON.stringify({
