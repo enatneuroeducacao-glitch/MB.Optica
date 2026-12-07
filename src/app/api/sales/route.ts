@@ -68,6 +68,12 @@ export async function POST(req:Request){
         linkedOrder=await tx.opticalOrder.findUnique({where:{id:String(b.orderId)}});
         if(!linkedOrder) throw new Error("Pedido óptico não encontrado");
         if(linkedOrder.customerId!==customer.id) throw new Error("Pedido óptico não pertence ao cliente");
+        if(linkedOrder.organizationId!==customer.organizationId){
+          throw new Error("O pedido óptico está vinculado a uma organização diferente da ficha do cliente. Atualize o pedido antes de finalizar a venda.");
+        }
+        if(linkedOrder.organizationId!==tenant.organizationId&&!(isOwnerInstance()&&linkedOrder.organizationId===null)){
+          throw new Error("Pedido óptico não pertence à organização ativa.");
+        }
         if(["CANCELADO","DEVOLVIDO"].includes(linkedOrder.status)) throw new Error("Pedido óptico não pode gerar venda");
         const existingSale=await tx.sale.findUnique({where:{orderId:linkedOrder.id}});
         if(existingSale) throw new Error("Pedido óptico já possui uma venda");
