@@ -171,6 +171,28 @@ export async function enforceSubscriptionAccess() {
 export async function getTenantSubscriptionEntitlement(organizationId: string) {
   if (!organizationId) throw new Error("TENANT_MEMBERSHIP_REQUIRED");
 
+  // Proprietary MB Óptica installations are not constrained by commercial
+  // tenant seat/module quotas. Keep this aligned with the instance-wide guard.
+  if (isOwnerInstance()) {
+    return {
+      owner: true,
+      plan: "PROPRIETARIO",
+      status: "ATIVA",
+      trial: false,
+      modules: [...SUBSCRIPTION_MODULES],
+      maxUsers: null,
+      activeUsers: null,
+      maxUnits: null,
+      maxClients: null,
+      maxProducts: null,
+      maxSales: null,
+      maxOrders: null,
+      trialEndsAt: null,
+      currentPeriodEnd: null,
+      licenseType: "PROPRIETARY",
+    };
+  }
+
   const subscription = await db.subscription.findUnique({
     where: { organizationId },
   });
