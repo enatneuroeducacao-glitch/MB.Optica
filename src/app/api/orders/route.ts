@@ -16,17 +16,41 @@ export async function GET(){
   try{
     const tenant=await requireTenantRole(["ADMIN","GERENTE","VENDEDOR","LABORATORIO"]);
     if(!hasPermission(tenant.organizationRole,tenant.permissions,"pedidos")) throw new Error("FORBIDDEN");
-    const data=await db.opticalOrder.findMany({
+    const rows=await db.opticalOrder.findMany({
       where:orderScope(tenant.organizationId),
-      include:{
-        customer:true,
-        prescription:true,
-        items:true,
-        events:{orderBy:{createdAt:"asc"}}
-      },
       orderBy:{createdAt:"desc"},
       take:100
     });
+    const orderIds=rows.map((order:any)=>order.id);
+    const customerIds=Array.from(new Set<string>(rows.map((order:any)=>order.customerId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
+    const prescriptionIds=Array.from(new Set<string>(rows.map((order:any)=>order.prescriptionId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
+    const [customers,prescriptions,items,events]=await Promise.all([
+      customerIds.length?db.customer.findMany({where:{id:{in:customerIds}}}):Promise.resolve([]),
+      prescriptionIds.length?db.prescription.findMany({where:{id:{in:prescriptionIds}}}):Promise.resolve([]),
+      orderIds.length?db.opticalOrderItem.findMany({where:{orderId:{in:orderIds}},orderBy:{id:"asc"}}):Promise.resolve([]),
+      orderIds.length?db.orderEvent.findMany({where:{orderId:{in:orderIds}},orderBy:{createdAt:"asc"}}):Promise.resolve([])
+    ]);
+    const customerById=new Map(customers.map((customer:any)=>[customer.id,customer]));
+    const prescriptionById=new Map(prescriptions.map((prescription:any)=>[prescription.id,prescription]));
+    const itemsByOrder=new Map<string,any[]>();
+    for(const item of items){
+      const list=itemsByOrder.get(item.orderId)||[];
+      list.push(item);
+      itemsByOrder.set(item.orderId,list);
+    }
+    const eventsByOrder=new Map<string,any[]>();
+    for(const event of events){
+      const list=eventsByOrder.get(event.orderId)||[];
+      list.push(event);
+      eventsByOrder.set(event.orderId,list);
+    }
+    const data=rows.map((order:any)=>({
+      ...order,
+      customer:customerById.get(order.customerId)||null,
+      prescription:order.prescriptionId?prescriptionById.get(order.prescriptionId)||null:null,
+      items:itemsByOrder.get(order.id)||[],
+      events:eventsByOrder.get(order.id)||[]
+    }));
     return NextResponse.json(data);
   }catch(error){
     return apiError(error,"Não foi possível carregar os pedidos ópticos.");
