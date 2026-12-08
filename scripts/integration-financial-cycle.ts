@@ -276,12 +276,28 @@ async function main() {
 
   const canceled = await db.sale.findUnique({
     where: { id: sale.body.id },
-    include: { payments: true, accounts: { include: { settlements: true } } }
+    select: { canceled: true, organizationId: true }
   });
   assert(canceled?.canceled === true, "cancelamento");
-  assert(canceled?.payments.every(p => p.reversedAt), "estorno dos pagamentos");
-  assert(canceled?.accounts.every(a => a.status === "CANCELADO" && money(a.paidAmount) === 0), "cancelamento das contas");
-  assert(canceled?.accounts.every(a => a.settlements.every(s => s.reversedAt)), "reversão das liquidações");
+
+  // Do not use nested relations for NULL/NULL tenant keys: PostgreSQL may
+  // omit these rows. Assert the persisted children directly so empty arrays
+  // cannot make every() pass vacuously.
+  const canceledPayments = await db.payment.findMany({
+    where: { saleId: sale.body.id, organizationId: canceled?.organizationId ?? null }
+  });
+  const canceledAccounts = await db.account.findMany({
+    where: { saleId: sale.body.id, organizationId: canceled?.organizationId ?? null, type: "RECEBER" }
+  });
+  const canceledSettlements = canceledAccounts.length
+    ? await db.accountSettlement.findMany({
+        where: { accountId: { in: canceledAccounts.map(account => account.id) }, organizationId: canceled?.organizationId ?? null }
+      })
+    : [];
+  assert(canceledPayments.length === 3, "cancelamento recupera os três pagamentos persistidos (entrada + duas liquidações)");
+  assert(canceledPayments.every(payment => payment.reversedAt), "estorno dos pagamentos persistidos");
+  assert(canceledAccounts.length === 2 && canceledAccounts.every(account => account.status === "CANCELADO" && money(account.paidAmount) === 0), "cancelamento das duas contas a receber");
+  assert(canceledSettlements.length === 2 && canceledSettlements.every(settlement => settlement.reversedAt), "reversão das duas liquidações persistidas");
 
   currentLot = await db.stockLot.findUnique({ where: { id: lot.id } });
   assert(money(currentLot?.quantity) === 10, "recomposição do estoque");
@@ -315,6 +331,7 @@ async function main() {
     totalExits: outs,
     calculatedBalance: cashBalanceAfterCancel
   }));
+  assert(outs === 35, "o cancelamento deve registrar R$ 35,00 em saídas de caixa (R$ 15,00 + R$ 20,00); registrado " + outs);
   assert(
     Math.abs(cashBalanceAfterCancel - money(cashState?.openingCash)) < .01,
     "saldo do caixa após devolução (abertura " + money(cashState?.openingCash) +
