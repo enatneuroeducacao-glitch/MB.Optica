@@ -299,7 +299,27 @@ async function main() {
   });
   const ins = cashMovements.filter(m => ["ENTRADA", "REFORCO"].includes(m.kind)).reduce((a, m) => a + money(m.amount), 0);
   const outs = cashMovements.filter(m => ["SAIDA", "SANGRIA"].includes(m.kind)).reduce((a, m) => a + money(m.amount), 0);
-  assert(Math.abs(100 + ins - outs - 100) < .01, "saldo do caixa após devolução");
+  const cashBalanceAfterCancel = money(cashState?.openingCash) + ins - outs;
+  console.log("CASH_BALANCE_AFTER_CANCEL_DIAGNOSTIC", JSON.stringify({
+    openingCash: money(cashState?.openingCash),
+    organizationId: cashState?.organizationId ?? null,
+    movementCount: cashMovements.length,
+    movements: cashMovements.map(m => ({
+      kind: m.kind,
+      amount: money(m.amount),
+      description: m.description,
+      referenceId: m.referenceId,
+      organizationId: m.organizationId ?? null
+    })),
+    totalEntries: ins,
+    totalExits: outs,
+    calculatedBalance: cashBalanceAfterCancel
+  }));
+  assert(
+    Math.abs(cashBalanceAfterCancel - money(cashState?.openingCash)) < .01,
+    "saldo do caixa após devolução (abertura " + money(cashState?.openingCash) +
+      ", entradas " + ins + ", saídas " + outs + ", saldo calculado " + cashBalanceAfterCancel + ")"
+  );
 
   finance = await api("/api/financeiro", { headers });
   assert(Math.abs(money(finance.body.summary.received)) < .01, "recebimentos estornados");
