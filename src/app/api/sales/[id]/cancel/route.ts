@@ -20,20 +20,68 @@ export async function POST(req:Request,{params}:{params:Promise<{id:string}>}){
     const result=await db.$transaction(async(tx)=>{
       const sale=await tx.sale.findUnique({
         where:{id},
-        include:{
-          payments:{include:{method:true}},
-          items:true,
-          accounts:{where:{type:"RECEBER"},include:{settlements:{include:{payment:true,paymentMethod:true}}}},
-          fiscalDocument:true
-        }
+        include:{fiscalDocument:true}
       });
       if(!sale) throw new Error("Venda não encontrada");
-      if(sale.payments.some(payment => !payment.method)) throw new Error("Há pagamento sem meio de pagamento vinculado; corrija o cadastro antes de cancelar a venda.");
+
+      // Resolve financial children by their persisted scalar tenant keys.
+      // Prisma relation includes can silently omit NULL/NULL composite joins
+      // during the legacy tenant rollout, which would skip refunds on cancel.
+      const persistedPayments=await tx.payment.findMany({
+        where:{saleId:sale.id,organizationId:sale.organizationId}
+      });
+      const paymentMethodIds=[...new Set(persistedPayments.map(payment=>payment.methodId))];
+      const paymentMethods=paymentMethodIds.length
+        ? await tx.paymentMethod.findMany({where:{id:{in:paymentMethodIds}}})
+        : [];
+      const paymentMethodById=new Map(paymentMethods.map(method=>[method.id,method]));
+      const salePayments=persistedPayments.map(payment=>({
+        ...payment,
+        method:paymentMethodById.get(payment.methodId)??null
+      }));
+
+      const saleAccounts=await tx.account.findMany({
+        where:{saleId:sale.id,organizationId:sale.organizationId,type:"RECEBER"}
+      });
+      const accountIds=saleAccounts.map(account=>account.id);
+      const settlements=accountIds.length
+        ? await tx.accountSettlement.findMany({
+            where:{accountId:{in:accountIds},organizationId:sale.organizationId}
+          })
+        : [];
+      const settlementIds=settlements.map(settlement=>settlement.id);
+      const settlementPayments=settlementIds.length
+        ? await tx.payment.findMany({
+            where:{accountSettlementId:{in:settlementIds},organizationId:sale.organizationId}
+          })
+        : [];
+      const settlementPaymentById=new Map(settlementPayments.map(payment=>[payment.accountSettlementId,payment]));
+      const settlementMethodIds=[...new Set(settlements.map(settlement=>settlement.methodId).filter((id):id is string=>Boolean(id)))];
+      const settlementMethods=settlementMethodIds.length
+        ? await tx.paymentMethod.findMany({where:{id:{in:settlementMethodIds}}})
+        : [];
+      const settlementMethodById=new Map(settlementMethods.map(method=>[method.id,method]));
+      const settlementsByAccount=new Map<string,typeof settlements>();
+      for(const settlement of settlements){
+        const list=settlementsByAccount.get(settlement.accountId)||[];
+        list.push(settlement);
+        settlementsByAccount.set(settlement.accountId,list);
+      }
+      const accountsWithSettlements=saleAccounts.map(account=>({
+        ...account,
+        settlements:(settlementsByAccount.get(account.id)||[]).map(settlement=>({
+          ...settlement,
+          payment:settlementPaymentById.get(settlement.id)??null,
+          paymentMethod:settlement.methodId?settlementMethodById.get(settlement.methodId)??null:null
+        }))
+      }));
+
+      if(salePayments.some(payment => !payment.method)) throw new Error("Há pagamento sem meio de pagamento vinculado; corrija o cadastro antes de cancelar a venda.");
       if(sale.canceled) return sale;
       if(sale.fiscalDocument&&!["CANCELADO","REJEITADO","INUTILIZADO"].includes(sale.fiscalDocument.status)) throw new Error("Esta venda possui documento fiscal ativo. Resolva o cancelamento fiscal primeiro; depois cancele a venda para estornar o financeiro.");
 
-      const activePayments=sale.payments.filter(p=>!p.reversedAt);
-      const unlinkedSettlements=sale.accounts.flatMap(account=>account.settlements.filter(s=>!s.reversedAt&&(!s.payment||s.payment.reversedAt)));
+      const activePayments=salePayments.filter(p=>!p.reversedAt);
+      const unlinkedSettlements=accountsWithSettlements.flatMap(account=>account.settlements.filter(s=>!s.reversedAt&&(!s.payment||s.payment.reversedAt)));
       if(unlinkedSettlements.some(s=>!s.paymentMethod)) throw new Error("Há recebimentos conciliados sem meio de pagamento identificado. Regularize-os no financeiro antes de cancelar a venda.");
       if((activePayments.some(p=>p.method?.isCash!==true)||unlinkedSettlements.some(s=>s.paymentMethod?.isCash!==true))&&!reference) throw new Error("Informe a referência do estorno externo (NSU, protocolo ou comprovante) para os recebimentos que não são em dinheiro.");
       let cashRefunds=0;
@@ -83,7 +131,7 @@ export async function POST(req:Request,{params}:{params:Promise<{id:string}>}){
 
       let reversedSettlements=0;
       let canceledAccounts=0;
-      for(const account of sale.accounts){
+      for(const account of accountsWithSettlements){
         const activeSettlements=account.settlements.filter(s=>!s.reversedAt);
         if(activeSettlements.length){
           await tx.accountSettlement.updateMany({
