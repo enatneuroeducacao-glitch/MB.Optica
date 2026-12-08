@@ -366,6 +366,8 @@ async function main() {
   const cashSummary = await api("/api/cash/summary", { headers });
   assert(cashSummary.body.session?.id === opened.body.id, "resumo da sessão aberta");
   assert(Array.isArray(cashSummary.body.payments), "histórico de recebimentos no resumo");
+  assert(cashSummary.body.payments.every((payment:any) => payment.customer !== "Cliente não identificado"), "histórico do caixa resolve cliente em registros legados com organização nula");
+  assert(cashSummary.body.payments.every((payment:any) => payment.method !== "Meio não identificado"), "histórico do caixa resolve meio de pagamento em registros legados com organização nula");
   assert(Array.isArray(cashSummary.body.movements), "histórico de movimentações no resumo");
   assert(Number.isFinite(money(cashSummary.body.totals.expectedCash)), "saldo esperado do caixa");
   assert(Math.abs(money(cashSummary.body.totals.nonCashPayments)) < .01, "recebimentos estornados não entram no resumo");
