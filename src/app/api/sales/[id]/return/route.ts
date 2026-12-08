@@ -203,6 +203,7 @@ export async function POST(req:Request,{params}:{params:Promise<{id:string}>}){
 
           const movement=await tx.cashMovement.create({
             data:{
+              organizationId:session.organizationId??null,
               sessionId:session.id,
               kind:"SAIDA",
               amount:remainingToApply,
