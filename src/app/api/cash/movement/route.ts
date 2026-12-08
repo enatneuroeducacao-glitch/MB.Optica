@@ -20,7 +20,8 @@ export async function POST(req:Request){
       if(!session) throw new Error("Não há caixa aberto");
       const movement=await tx.cashMovement.create({
         data:{
-          sessionId:session.id,
+          organizationId:session.organizationId??null,
+              sessionId:session.id,
           kind:String(b.kind),
           amount,
           description:String(b.description||"Movimentação de caixa"),

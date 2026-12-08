@@ -9,9 +9,17 @@ export async function GET(){
     const session=await db.cashSession.findFirst({
       where:{closedAt:null},
       orderBy:{openedAt:"desc"},
-      include:{movements:{orderBy:{createdAt:"asc"}}}
+      select:{id:true,openedAt:true,openingCash:true,organizationId:true}
     });
     if(!session) return NextResponse.json({error:"Não há caixa aberto"},{status:404});
+
+    // Resolve cash movements by scalar foreign keys. The nullable composite
+    // tenant relation can omit valid NULL/NULL legacy movements in Prisma
+    // relation includes, which would make the online cash balance inaccurate.
+    const movements=await db.cashMovement.findMany({
+      where:{sessionId:session.id,organizationId:session.organizationId},
+      orderBy:{createdAt:"asc"}
+    });
 
     // Keep the session tenant boundary explicit. A null organizationId is the
     // legacy owner scope and must match only legacy records, not every tenant.
@@ -54,8 +62,8 @@ export async function GET(){
     const saleById=new Map(sales.map(s=>[s.id,s]));
     const customerById=new Map(customers.map(c=>[c.id,c]));
     const methodById=new Map(methods.map(m=>[m.id,m]));
-    const entries=session.movements.filter(m=>m.kind==="ENTRADA"||m.kind==="REFORCO").reduce((sum,m)=>sum+Number(m.amount),0);
-    const exits=session.movements.filter(m=>m.kind==="SAIDA"||m.kind==="SANGRIA").reduce((sum,m)=>sum+Number(m.amount),0);
+    const entries=movements.filter(m=>m.kind==="ENTRADA"||m.kind==="REFORCO").reduce((sum,m)=>sum+Number(m.amount),0);
+    const exits=movements.filter(m=>m.kind==="SAIDA"||m.kind==="SANGRIA").reduce((sum,m)=>sum+Number(m.amount),0);
     const cashPayments=payments.filter(p=>methodById.get(p.methodId)?.isCash === true).reduce((sum,p)=>sum+Number(p.amount),0);
     const nonCashPayments=payments.filter(p=>methodById.get(p.methodId)?.isCash !== true).reduce((sum,p)=>sum+Number(p.amount),0);
     // Pagamentos em dinheiro já geram CashMovement na venda; somá-los novamente duplicaria o saldo esperado.
@@ -78,7 +86,7 @@ export async function GET(){
           reference:p.reference||""
         };
       }),
-      movements:session.movements.map(m=>({id:m.id,date:m.createdAt,kind:m.kind,description:m.description,amount:Number(m.amount)}))
+      movements:movements.map(m=>({id:m.id,date:m.createdAt,kind:m.kind,description:m.description,amount:Number(m.amount)}))
     });
   }catch(error){
     return apiError(error,"Não foi possível montar a conferência do caixa.");

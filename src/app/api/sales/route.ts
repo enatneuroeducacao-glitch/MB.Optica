@@ -26,7 +26,9 @@ export async function POST(req:Request){
     if(!b.customerId) throw new Error("customerId é obrigatório");
     if(!b.sellerId) throw new Error("sellerId é obrigatório");
     if (actor.role === "VENDEDOR" && String(b.sellerId) !== actor.id) throw new Error("Vendedor não pode registrar venda em nome de outro usuário.");
-    if(!Array.isArray(b.items)||b.items.length===0) throw new Error("A venda precisa ter itens");
+    if(!Array.isArray(b.items)||b.items.length===0){
+      if(String(b.saleType||"BALCAO")!=="PEDIDO_OPTICO") throw new Error("A venda precisa ter itens");
+    }
     const saleTypes=["BALCAO","PEDIDO_OPTICO","ENCOMENDA","SERVICO","PRODUTOS","ARMACAO_ADAPTACAO"];
     const saleType=String(b.saleType||"BALCAO");
     if(!saleTypes.includes(saleType)) throw new Error("Tipo de venda inválido");
@@ -64,17 +66,30 @@ export async function POST(req:Request){
       if(!sellerMembership?.active) throw new Error("Vendedor não possui vínculo ativo com a organização.");
 
       let linkedOrder:any=null;
+      let linkedOrderItems:any[]=[];
       if(b.orderId){
-        linkedOrder=await tx.opticalOrder.findUnique({where:{id:String(b.orderId)},include:{items:true}});
+        // Load the order without Prisma's composite relation include. Legacy
+        // orders may have organizationId = NULL, so (orderId, organizationId)
+        // cannot reliably hydrate child rows through the generated relation.
+        linkedOrder=await tx.opticalOrder.findUnique({where:{id:String(b.orderId)}});
         if(!linkedOrder) throw new Error("Pedido óptico não encontrado");
         if(linkedOrder.customerId!==customer.id) throw new Error("Pedido óptico não pertence ao cliente");
-        if(linkedOrder.organizationId!==customer.organizationId){
+        const legacyOrderForOwner = isOwnerInstance()
+          && linkedOrder.organizationId===null
+          && customer.organizationId===tenant.organizationId;
+        if(linkedOrder.organizationId!==customer.organizationId && !legacyOrderForOwner){
           throw new Error("O pedido óptico está vinculado a uma organização diferente da ficha do cliente. Atualize o pedido antes de finalizar a venda.");
         }
-        if(linkedOrder.organizationId!==tenant.organizationId&&!(isOwnerInstance()&&linkedOrder.organizationId===null)){
+        if(linkedOrder.organizationId!==tenant.organizationId && !legacyOrderForOwner){
           throw new Error("Pedido óptico não pertence à organização ativa.");
         }
         if(["CANCELADO","DEVOLVIDO"].includes(linkedOrder.status)) throw new Error("Pedido óptico não pode gerar venda");
+        // Query children by persisted scalar keys, including NULL organization
+        // for legacy records. This preserves the real order lines.
+        linkedOrderItems=await tx.opticalOrderItem.findMany({
+          where:{orderId:linkedOrder.id,organizationId:linkedOrder.organizationId},
+          orderBy:{id:"asc"}
+        });
         const existingSale=await tx.sale.findUnique({where:{orderId:linkedOrder.id}});
         if(existingSale) throw new Error("Pedido óptico já possui uma venda");
       }
@@ -84,7 +99,7 @@ export async function POST(req:Request){
       // For an optical-order sale, the order is the authoritative source of its
       // line items. Do not rely on a potentially stale or incomplete browser payload.
       const saleItemsInput=saleType==="PEDIDO_OPTICO"&&linkedOrder
-        ? linkedOrder.items.map((item:any)=>({
+        ? linkedOrderItems.map((item:any)=>({
             productId:item.productId||undefined,
             description:item.description,
             quantity:item.quantity,
@@ -159,7 +174,9 @@ export async function POST(req:Request){
         data:{idempotencyKey: idempotencyKey ?? undefined,
           // Legacy customers remain unassigned until an approved data backfill;
           // new tenant customers always carry their organization's id.
-          organizationId:customer.organizationId,
+          // Keep the sale on the same legacy tenant key as its linked order.
+          // For a legacy NULL-tenant order this is allowed only for the owner instance.
+          organizationId:linkedOrder ? linkedOrder.organizationId : customer.organizationId,
           customerId:customer.id,
           sellerId:seller.id,
           saleType,
@@ -262,7 +279,8 @@ export async function POST(req:Request){
         });
         if(method.isCash&&session){
           await tx.cashMovement.create({data:{
-            sessionId:session.id,
+            organizationId:session.organizationId??null,
+              sessionId:session.id,
             kind:"ENTRADA",
             amount:total,
             description:"Pagamento da venda #"+sale.number,
@@ -293,7 +311,8 @@ export async function POST(req:Request){
             payload: { amount, entryDate: payment.paidAt.toISOString(), description: "Recebimento da venda #" + sale.number, paymentMethodId: method.id, paymentMethodName: method.name, isCash: method.isCash, cardMachineId: null, cardFeeAmount: 0, cardNetAmount: amount, reference: payment.reference ?? null },
           });
           if(method.isCash&&session){
-            await tx.cashMovement.create({data:{sessionId:session.id,kind:"ENTRADA",amount,description:"Pagamento da venda #"+sale.number+" — composição mista",referenceId:sale.id}});
+            await tx.cashMovement.create({data:{organizationId:session.organizationId??null,
+              sessionId:session.id,kind:"ENTRADA",amount,description:"Pagamento da venda #"+sale.number+" — composição mista",referenceId:sale.id}});
           }
           if(!entryPayment) entryPayment=payment;
         }
@@ -352,7 +371,8 @@ export async function POST(req:Request){
           if(method.isCash){
             const session=await tx.cashSession.findFirst({where:{closedAt:null},orderBy:{openedAt:"desc"}});
             if(!session) throw new Error("Não há caixa aberto para registrar a entrada");
-            await tx.cashMovement.create({data:{sessionId:session.id,kind:"ENTRADA",amount:entryAmount,description:"Entrada da venda #"+sale.number,referenceId:sale.id}});
+            await tx.cashMovement.create({data:{organizationId:session.organizationId??null,
+              sessionId:session.id,kind:"ENTRADA",amount:entryAmount,description:"Entrada da venda #"+sale.number,referenceId:sale.id}});
           }
           entryPayment=await tx.payment.create({data:{saleId:sale.id,methodId:method.id,amount:entryAmount,reference:b.entryReference||undefined}});
           await enqueueAccountingEvent(tx, {
@@ -422,13 +442,20 @@ export async function POST(req:Request){
         }
       }
 
-      const productIds: string[] = Array.from(new Set<string>((b.items || []).map((item: any) => String(item.productId || "")).filter((id: string): id is string => id.length > 0)));
+      const productIds: string[] = Array.from(new Set<string>(items.map((item: any) => String(item.productId || "")).filter((id: string): id is string => id.length > 0)));
       for(const productId of productIds) await enqueuePublishedProductStockSync(tx,productId);
       await writeAudit(tx,{action:"CREATE",entity:"Sale",entityId:sale.id,userId:seller.id,metadata:{total:sale.total.toString(),items:sale.items.length}});
       return {...sale,accounts:createdAccounts,entryPayment,payments:createdPayments};
     },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,maxWait:10000,timeout:20000});
 
-    return NextResponse.json({...result,siteSync:{queued:true}},{status:201});
+    // Nullable composite tenant keys can prevent Prisma from hydrating nested items
+    // in the create response. Re-read by the globally unique saleId after commit,
+    // matching the scalar-key hydration used by GET /api/sales.
+    const persistedItems = await db.saleItem.findMany({
+      where: { saleId: result.id },
+      orderBy: { id: "asc" }
+    });
+    return NextResponse.json({...result,items:persistedItems,siteSync:{queued:true}},{status:201});
   }catch(error){
     if (idempotencyKey && error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2002" || error.code === "P2034")) {
       const previous = await db.sale.findUnique({ where: { idempotencyKey }, include: { items: true, accounts: true, payments: true } }).catch(() => null);

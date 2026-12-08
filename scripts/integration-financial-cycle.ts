@@ -106,6 +106,61 @@ async function main() {
     data: { name: "CI Cliente Financeiro", cpfCnpj: `9${suffix.slice(-10)}`, active: true }
   });
 
+  // Regression: a legacy optical order may still have a NULL organizationId
+  // after its customer has been assigned to the active organization. The
+  // owner instance must be able to convert it into a sale without losing lines.
+  const tenantCustomer = await db.customer.create({
+    data: {
+      name: "CI Cliente com organização",
+      cpfCnpj: `8${suffix.slice(-10)}`,
+      organizationId: organization.id,
+      active: true
+    }
+  });
+  const lastOrderNumber = await db.opticalOrder.aggregate({ _max: { number: true } });
+  const legacyOrder = await db.opticalOrder.create({
+    data: {
+      number: (lastOrderNumber._max.number ?? 0) + 1,
+      organizationId: null,
+      customerId: tenantCustomer.id,
+      status: "PEDIDO",
+      total: 125
+    }
+  });
+  await db.opticalOrderItem.create({
+    data: {
+      orderId: legacyOrder.id,
+      organizationId: null,
+      description: "Lente CI pedido legado",
+      kind: "LENTE",
+      quantity: 1,
+      unitPrice: 125
+    }
+  });
+  const ordersList = await api("/api/orders", { headers });
+  const legacyOrderListed = ordersList.body.find((order:any) => order.id === legacyOrder.id);
+  assert(legacyOrderListed?.customer?.name === tenantCustomer.name, "listagem de pedidos resolve cliente legado por ID");
+  assert(legacyOrderListed?.items?.length === 1, "listagem de pedidos recupera itens com organizationId nulo");
+
+  const legacyOrderSale = await api("/api/sales", {
+    method: "POST", headers, body: JSON.stringify({
+      customerId: tenantCustomer.id,
+      sellerId: user.id,
+      saleType: "PEDIDO_OPTICO",
+      orderId: legacyOrder.id,
+      items: []
+    })
+  });
+  assert(legacyOrderSale.body.orderId === legacyOrder.id, "venda preserva o vínculo com o pedido óptico legado");
+  assert(money(legacyOrderSale.body.total) === 125, "venda importa o total real do pedido legado");
+  const persistedLegacySaleItem = await db.saleItem.findFirst({
+    where: { saleId: legacyOrderSale.body.id, organizationId: null }
+  });
+  assert(persistedLegacySaleItem?.description === "Lente CI pedido legado", "item da venda legada foi persistido corretamente");
+  assert(legacyOrderSale.body.items?.length === 1, "resposta da venda devolve as linhas do pedido legado mesmo com organizationId nulo");
+  assert(legacyOrderSale.body.items[0].description === "Lente CI pedido legado", "resposta da venda preserva a descrição original do item do pedido");
+  assert(legacyOrderSale.body.organizationId === null, "venda vinculada mantém a chave de organização legada para respeitar a relação composta");
+
   const prescription = await api("/api/prescriptions", {
     method: "POST", headers, body: JSON.stringify({
       customerId: customer.id, professional: "CI Optometrista",
@@ -146,6 +201,19 @@ async function main() {
 
   let atomicFinance = await api("/api/financeiro", { headers });
   assert(Math.abs(money(atomicFinance.body.summary.received) - 15) < .01, "financeiro reconhece recebimento da venda atômica");
+  const businessMonthParts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit" }).formatToParts(new Date());
+  const businessPart = (type: string) => Number(businessMonthParts.find(part => part.type === type)?.value || 0);
+  const businessMonthStart = new Date(Date.UTC(businessPart("year"), businessPart("month") - 1, 1, 3));
+  const nextBusinessMonthStart = new Date(Date.UTC(businessPart("year"), businessPart("month"), 1, 3));
+  const expectedMonthlySales = await db.sale.aggregate({
+    where: { canceled: false, createdAt: { gte: businessMonthStart, lt: nextBusinessMonthStart } },
+    _count: { _all: true },
+    _sum: { total: true }
+  });
+  const expectedMonthlyRevenue = money(expectedMonthlySales._sum.total);
+  assert(Number(atomicFinance.body.summary.monthSalesCount) === expectedMonthlySales._count._all, "financeiro informa a quantidade de vendas da competência atual");
+  assert(Math.abs(money(atomicFinance.body.summary.monthRevenue) - expectedMonthlyRevenue) < .01, "financeiro informa o faturamento da competência atual");
+  assert(Math.abs(money(atomicFinance.body.summary.ticket) - (expectedMonthlySales._count._all ? expectedMonthlyRevenue / expectedMonthlySales._count._all : 0)) < .01, "ticket médio do financeiro usa somente as vendas da competência atual");
   await api("/api/sales/" + atomicSale.body.id + "/cancel", {
     method: "POST", headers, body: JSON.stringify({ reason: "Limpeza do teste de recebimento atômico" })
   });
@@ -208,21 +276,67 @@ async function main() {
 
   const canceled = await db.sale.findUnique({
     where: { id: sale.body.id },
-    include: { payments: true, accounts: { include: { settlements: true } } }
+    select: { canceled: true, organizationId: true }
   });
   assert(canceled?.canceled === true, "cancelamento");
-  assert(canceled?.payments.every(p => p.reversedAt), "estorno dos pagamentos");
-  assert(canceled?.accounts.every(a => a.status === "CANCELADO" && money(a.paidAmount) === 0), "cancelamento das contas");
-  assert(canceled?.accounts.every(a => a.settlements.every(s => s.reversedAt)), "reversão das liquidações");
+
+  // Do not use nested relations for NULL/NULL tenant keys: PostgreSQL may
+  // omit these rows. Assert the persisted children directly so empty arrays
+  // cannot make every() pass vacuously.
+  const canceledPayments = await db.payment.findMany({
+    where: { saleId: sale.body.id, organizationId: canceled?.organizationId ?? null }
+  });
+  const canceledAccounts = await db.account.findMany({
+    where: { saleId: sale.body.id, organizationId: canceled?.organizationId ?? null, type: "RECEBER" }
+  });
+  const canceledSettlements = canceledAccounts.length
+    ? await db.accountSettlement.findMany({
+        where: { accountId: { in: canceledAccounts.map(account => account.id) }, organizationId: canceled?.organizationId ?? null }
+      })
+    : [];
+  assert(canceledPayments.length === 3, "cancelamento recupera os três pagamentos persistidos (entrada + duas liquidações)");
+  assert(canceledPayments.every(payment => payment.reversedAt), "estorno dos pagamentos persistidos");
+  assert(canceledAccounts.length === 2 && canceledAccounts.every(account => account.status === "CANCELADO" && money(account.paidAmount) === 0), "cancelamento das duas contas a receber");
+  assert(canceledSettlements.length === 2 && canceledSettlements.every(settlement => settlement.reversedAt), "reversão das duas liquidações persistidas");
 
   currentLot = await db.stockLot.findUnique({ where: { id: lot.id } });
   assert(money(currentLot?.quantity) === 10, "recomposição do estoque");
   assert(await db.stockMovement.findFirst({ where: { reference: "CANCELAMENTO_VENDA", referenceId: sale.body.id, type: "DEVOLUCAO" } }), "movimento de devolução");
 
-  const cashState = await db.cashSession.findUnique({ where: { id: opened.body.id }, include: { movements: true } });
-  const ins = cashState?.movements.filter(m => ["ENTRADA", "REFORCO"].includes(m.kind)).reduce((a, m) => a + money(m.amount), 0) || 0;
-  const outs = cashState?.movements.filter(m => ["SAIDA", "SANGRIA"].includes(m.kind)).reduce((a, m) => a + money(m.amount), 0) || 0;
-  assert(Math.abs(100 + ins - outs - 100) < .01, "saldo do caixa após devolução");
+  // CashSession -> CashMovement uses a nullable composite tenant key.
+  // Prisma relation includes can omit rows when both organizationId values are NULL;
+  // read the persisted movements by their scalar keys so the balance assertion is real.
+  const cashState = await db.cashSession.findUnique({
+    where: { id: opened.body.id },
+    select: { id: true, openingCash: true, organizationId: true }
+  });
+  const cashMovements = await db.cashMovement.findMany({
+    where: { sessionId: opened.body.id, organizationId: cashState?.organizationId ?? null }
+  });
+  const ins = cashMovements.filter(m => ["ENTRADA", "REFORCO"].includes(m.kind)).reduce((a, m) => a + money(m.amount), 0);
+  const outs = cashMovements.filter(m => ["SAIDA", "SANGRIA"].includes(m.kind)).reduce((a, m) => a + money(m.amount), 0);
+  const cashBalanceAfterCancel = money(cashState?.openingCash) + ins - outs;
+  console.log("CASH_BALANCE_AFTER_CANCEL_DIAGNOSTIC", JSON.stringify({
+    openingCash: money(cashState?.openingCash),
+    organizationId: cashState?.organizationId ?? null,
+    movementCount: cashMovements.length,
+    movements: cashMovements.map(m => ({
+      kind: m.kind,
+      amount: money(m.amount),
+      description: m.description,
+      referenceId: m.referenceId,
+      organizationId: m.organizationId ?? null
+    })),
+    totalEntries: ins,
+    totalExits: outs,
+    calculatedBalance: cashBalanceAfterCancel
+  }));
+  assert(outs === 35, "o cancelamento deve registrar R$ 35,00 em saídas de caixa (R$ 15,00 + R$ 20,00); registrado " + outs);
+  assert(
+    Math.abs(cashBalanceAfterCancel - money(cashState?.openingCash)) < .01,
+    "saldo do caixa após devolução (abertura " + money(cashState?.openingCash) +
+      ", entradas " + ins + ", saídas " + outs + ", saldo calculado " + cashBalanceAfterCancel + ")"
+  );
 
   finance = await api("/api/financeiro", { headers });
   assert(Math.abs(money(finance.body.summary.received)) < .01, "recebimentos estornados");
@@ -345,8 +459,16 @@ async function main() {
   });
   assert(partialMovement && Math.abs(money(partialMovement.quantity) - 1) < .01, "movimento de devolução parcial");
 
-  const partialCash = await db.cashSession.findUnique({ where: { id: opened.body.id }, include: { movements: true } });
-  const partialRefundOut = partialCash?.movements.find(m => m.referenceId === partialSale.body.id && m.kind === "SAIDA" && m.description.includes("Reembolso de devolução parcial"));
+  // Query movements by scalar keys: nullable composite relation includes may hide
+  // valid cash movements for legacy/null-organization sessions.
+  const partialCashSession = await db.cashSession.findUnique({
+    where: { id: opened.body.id },
+    select: { organizationId: true }
+  });
+  const partialCashMovements = await db.cashMovement.findMany({
+    where: { sessionId: opened.body.id, organizationId: partialCashSession?.organizationId ?? null }
+  });
+  const partialRefundOut = partialCashMovements.find(m => m.referenceId === partialSale.body.id && m.kind === "SAIDA" && m.description.includes("Reembolso de devolução parcial"));
   assert(partialRefundOut && Math.abs(money(partialRefundOut.amount) - 120) < .01, "saída de caixa do reembolso parcial");
 
   let partialOverReturnFailed = false;
@@ -372,7 +494,21 @@ async function main() {
   assert(Number.isFinite(money(cashSummary.body.totals.expectedCash)), "saldo esperado do caixa");
   assert(Math.abs(money(cashSummary.body.totals.nonCashPayments)) < .01, "recebimentos estornados não entram no resumo");
   assert(Math.abs(money(cashSummary.body.totals.cashPayments) - 240) < .01, "recebimento em dinheiro incluído no resumo");
-  assert(Math.abs(money(cashSummary.body.totals.expectedCash) - (money(cashSummary.body.session.openingCash) + money(cashSummary.body.totals.cashPayments) + money(cashSummary.body.totals.entries) - money(cashSummary.body.totals.exits))) < .01, "saldo esperado corresponde aos recebimentos em dinheiro e às movimentações reais da sessão");
+  // Cash receipts already create ENTRADA movements. Do not add cashPayments
+  // again to expectedCash or the same sale is counted twice.
+  const cashSummarySession = await db.cashSession.findUnique({
+    where: { id: opened.body.id },
+    select: { id: true, openingCash: true, organizationId: true }
+  });
+  const persistedSummaryMovements = await db.cashMovement.findMany({
+    where: { sessionId: opened.body.id, organizationId: cashSummarySession?.organizationId ?? null }
+  });
+  const persistedEntries = persistedSummaryMovements.filter(m => ["ENTRADA", "REFORCO"].includes(m.kind)).reduce((sum, m) => sum + money(m.amount), 0);
+  const persistedExits = persistedSummaryMovements.filter(m => ["SAIDA", "SANGRIA"].includes(m.kind)).reduce((sum, m) => sum + money(m.amount), 0);
+  const persistedExpectedCash = money(cashSummarySession?.openingCash) + persistedEntries - persistedExits;
+  assert(Math.abs(money(cashSummary.body.totals.entries) - persistedEntries) < .01, "resumo do caixa inclui todas as entradas persistidas, inclusive registros legados");
+  assert(Math.abs(money(cashSummary.body.totals.exits) - persistedExits) < .01, "resumo do caixa inclui todas as saídas persistidas, inclusive registros legados");
+  assert(Math.abs(money(cashSummary.body.totals.expectedCash) - persistedExpectedCash) < .01, "saldo esperado corresponde às movimentações persistidas sem duplicar recebimentos em dinheiro");
   assert(money(cashSummary.body.totals.expectedCash) >= 0, "saldo esperado não negativo após os estornos e reembolso");
 
   let closeWithoutReasonFailed = false;

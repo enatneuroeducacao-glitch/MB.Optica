@@ -174,7 +174,7 @@ export async function GET(){
       return {month:String(p.month||r.legacyId||""),total:Math.round(Number(p.total||0)*100)/100};
     }).filter((r:any)=>/^\d{4}-(0[1-9]|1[0-2])$/.test(r.month)).sort((a:any,b:any)=>a.month.localeCompare(b.month));
     const historicalBilling={months:historicalBillingRows,total:Math.round(historicalBillingRows.reduce((sum:number,r:any)=>sum+r.total,0)*100)/100,source:"BEEPSTART_AGREGADO"};
-    return NextResponse.json({accounts,sales:salesWithPayments,methods,openCash,historicalBilling,payroll:{settings,payrollRecords,recommendation:payrollRecommendation,taxRules:(settings as any).taxRules||DEFAULT_TAX_RULES},summary:{receivable,payable,writtenOff,received,todayReceived,dueToday:dueToday.length,cashBalance:cashIn-cashOut,ticket:sales.length?sales.reduce((a,s)=>a+money(s.total),0)/sales.length:0}});
+    return NextResponse.json({accounts,sales:salesWithPayments,methods,openCash,historicalBilling,payroll:{settings,payrollRecords,recommendation:payrollRecommendation,taxRules:(settings as any).taxRules||DEFAULT_TAX_RULES},summary:{receivable,payable,writtenOff,received,todayReceived,dueToday:dueToday.length,cashBalance:cashIn-cashOut,monthSalesCount:monthlySalesAggregate._count._all,monthRevenue:money(monthlySalesAggregate._sum.total),ticket:monthlySalesAggregate._count._all?money(monthlySalesAggregate._sum.total)/monthlySalesAggregate._count._all:0}});
   }catch(error){return apiError(error,"Não foi possível carregar o centro financeiro.")}
 }
 
@@ -367,7 +367,8 @@ export async function POST(req:Request){
             if(!session) throw new Error("Não há caixa aberto para receber esta parcela");
             movement=await tx.cashMovement.create({
               data:{
-                sessionId:session.id,
+                organizationId:session.organizationId??null,
+              sessionId:session.id,
                 kind:"ENTRADA",
                 amount,
                 description:"Recebimento da parcela da venda #"+sale.number,
@@ -440,7 +441,8 @@ export async function POST(req:Request){
           const session=await tx.cashSession.findFirst({where:{closedAt:null},orderBy:{openedAt:"desc"}});
           if(!session) throw new Error("Não há caixa aberto para registrar esta liquidação em dinheiro.");
           cashMovement=await tx.cashMovement.create({data:{
-            sessionId:session.id,
+            organizationId:session.organizationId??null,
+              sessionId:session.id,
             kind:account.type==="RECEBER"?"ENTRADA":"SAIDA",
             amount,
             description:(account.type==="RECEBER"?"Recebimento: ":"Pagamento: ")+account.description,
@@ -477,7 +479,8 @@ export async function POST(req:Request){
       if(!session) throw new Error("Não há caixa aberto");
       const amount=Number(b.amount);
       if(!Number.isFinite(amount)||amount<=0) throw new Error("Valor inválido");
-      const movement=await db.cashMovement.create({data:{sessionId:session.id,kind:String(b.kind||"ENTRADA"),amount,description:String(b.description||"Lançamento financeiro"),referenceId:b.referenceId||undefined}});
+      const movement=await db.cashMovement.create({data:{organizationId:session.organizationId??null,
+              sessionId:session.id,kind:String(b.kind||"ENTRADA"),amount,description:String(b.description||"Lançamento financeiro"),referenceId:b.referenceId||undefined}});
       return NextResponse.json(movement,{status:201});
     }
     if(b.action==="CLOSE_CASH"){
