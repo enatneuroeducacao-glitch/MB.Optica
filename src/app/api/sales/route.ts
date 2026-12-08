@@ -26,7 +26,9 @@ export async function POST(req:Request){
     if(!b.customerId) throw new Error("customerId é obrigatório");
     if(!b.sellerId) throw new Error("sellerId é obrigatório");
     if (actor.role === "VENDEDOR" && String(b.sellerId) !== actor.id) throw new Error("Vendedor não pode registrar venda em nome de outro usuário.");
-    if(!Array.isArray(b.items)||b.items.length===0) throw new Error("A venda precisa ter itens");
+    if(!Array.isArray(b.items)||b.items.length===0){
+      if(String(b.saleType||"BALCAO")!=="PEDIDO_OPTICO") throw new Error("A venda precisa ter itens");
+    }
     const saleTypes=["BALCAO","PEDIDO_OPTICO","ENCOMENDA","SERVICO","PRODUTOS","ARMACAO_ADAPTACAO"];
     const saleType=String(b.saleType||"BALCAO");
     if(!saleTypes.includes(saleType)) throw new Error("Tipo de venda inválido");
@@ -437,7 +439,7 @@ export async function POST(req:Request){
         }
       }
 
-      const productIds: string[] = Array.from(new Set<string>((b.items || []).map((item: any) => String(item.productId || "")).filter((id: string): id is string => id.length > 0)));
+      const productIds: string[] = Array.from(new Set<string>(items.map((item: any) => String(item.productId || "")).filter((id: string): id is string => id.length > 0)));
       for(const productId of productIds) await enqueuePublishedProductStockSync(tx,productId);
       await writeAudit(tx,{action:"CREATE",entity:"Sale",entityId:sale.id,userId:seller.id,metadata:{total:sale.total.toString(),items:sale.items.length}});
       return {...sale,accounts:createdAccounts,entryPayment,payments:createdPayments};
