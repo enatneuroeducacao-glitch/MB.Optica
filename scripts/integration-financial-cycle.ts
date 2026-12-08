@@ -137,13 +137,18 @@ async function main() {
       unitPrice: 125
     }
   });
+  const ordersList = await api("/api/orders", { headers });
+  const legacyOrderListed = ordersList.body.find((order:any) => order.id === legacyOrder.id);
+  assert(legacyOrderListed?.customer?.name === tenantCustomer.name, "listagem de pedidos resolve cliente legado por ID");
+  assert(legacyOrderListed?.items?.length === 1, "listagem de pedidos recupera itens com organizationId nulo");
+
   const legacyOrderSale = await api("/api/sales", {
     method: "POST", headers, body: JSON.stringify({
       customerId: tenantCustomer.id,
       sellerId: user.id,
       saleType: "PEDIDO_OPTICO",
       orderId: legacyOrder.id,
-      items: [{ description: "Payload antigo ignorado", quantity: 1, unitPrice: 1 }]
+      items: []
     })
   });
   assert(legacyOrderSale.body.orderId === legacyOrder.id, "venda preserva o vínculo com o pedido óptico legado");
