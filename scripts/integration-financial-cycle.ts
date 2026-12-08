@@ -153,13 +153,13 @@ async function main() {
   });
   assert(legacyOrderSale.body.orderId === legacyOrder.id, "venda preserva o vínculo com o pedido óptico legado");
   assert(money(legacyOrderSale.body.total) === 125, "venda importa o total real do pedido legado");
-  assert(legacyOrderSale.body.items?.length === 1, "venda importa as linhas do pedido legado mesmo com organizationId nulo");
-  assert(legacyOrderSale.body.items[0].description === "Lente CI pedido legado", "venda preserva a descrição original do item do pedido");
-  assert(legacyOrderSale.body.organizationId === null, "venda vinculada mantém a chave de organização legada para respeitar a relação composta");
   const persistedLegacySaleItem = await db.saleItem.findFirst({
     where: { saleId: legacyOrderSale.body.id, organizationId: null }
   });
   assert(persistedLegacySaleItem?.description === "Lente CI pedido legado", "item da venda legada foi persistido corretamente");
+  assert(legacyOrderSale.body.items?.length === 1, "resposta da venda devolve as linhas do pedido legado mesmo com organizationId nulo");
+  assert(legacyOrderSale.body.items[0].description === "Lente CI pedido legado", "resposta da venda preserva a descrição original do item do pedido");
+  assert(legacyOrderSale.body.organizationId === null, "venda vinculada mantém a chave de organização legada para respeitar a relação composta");
 
   const prescription = await api("/api/prescriptions", {
     method: "POST", headers, body: JSON.stringify({
@@ -201,6 +201,19 @@ async function main() {
 
   let atomicFinance = await api("/api/financeiro", { headers });
   assert(Math.abs(money(atomicFinance.body.summary.received) - 15) < .01, "financeiro reconhece recebimento da venda atômica");
+  const businessMonthParts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit" }).formatToParts(new Date());
+  const businessPart = (type: string) => Number(businessMonthParts.find(part => part.type === type)?.value || 0);
+  const businessMonthStart = new Date(Date.UTC(businessPart("year"), businessPart("month") - 1, 1, 3));
+  const nextBusinessMonthStart = new Date(Date.UTC(businessPart("year"), businessPart("month"), 1, 3));
+  const expectedMonthlySales = await db.sale.aggregate({
+    where: { canceled: false, createdAt: { gte: businessMonthStart, lt: nextBusinessMonthStart } },
+    _count: { _all: true },
+    _sum: { total: true }
+  });
+  const expectedMonthlyRevenue = money(expectedMonthlySales._sum.total);
+  assert(Number(atomicFinance.body.summary.monthSalesCount) === expectedMonthlySales._count._all, "financeiro informa a quantidade de vendas da competência atual");
+  assert(Math.abs(money(atomicFinance.body.summary.monthRevenue) - expectedMonthlyRevenue) < .01, "financeiro informa o faturamento da competência atual");
+  assert(Math.abs(money(atomicFinance.body.summary.ticket) - (expectedMonthlySales._count._all ? expectedMonthlyRevenue / expectedMonthlySales._count._all : 0)) < .01, "ticket médio do financeiro usa somente as vendas da competência atual");
   await api("/api/sales/" + atomicSale.body.id + "/cancel", {
     method: "POST", headers, body: JSON.stringify({ reason: "Limpeza do teste de recebimento atômico" })
   });

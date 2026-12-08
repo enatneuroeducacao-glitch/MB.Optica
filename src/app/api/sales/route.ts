@@ -445,7 +445,14 @@ export async function POST(req:Request){
       return {...sale,accounts:createdAccounts,entryPayment,payments:createdPayments};
     },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable,maxWait:10000,timeout:20000});
 
-    return NextResponse.json({...result,siteSync:{queued:true}},{status:201});
+    // Nullable composite tenant keys can prevent Prisma from hydrating nested items
+    // in the create response. Re-read by the globally unique saleId after commit,
+    // matching the scalar-key hydration used by GET /api/sales.
+    const persistedItems = await db.saleItem.findMany({
+      where: { saleId: result.id },
+      orderBy: { id: "asc" }
+    });
+    return NextResponse.json({...result,items:persistedItems,siteSync:{queued:true}},{status:201});
   }catch(error){
     if (idempotencyKey && error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2002" || error.code === "P2034")) {
       const previous = await db.sale.findUnique({ where: { idempotencyKey }, include: { items: true, accounts: true, payments: true } }).catch(() => null);
