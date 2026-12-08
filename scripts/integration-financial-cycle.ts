@@ -287,9 +287,18 @@ async function main() {
   assert(money(currentLot?.quantity) === 10, "recomposição do estoque");
   assert(await db.stockMovement.findFirst({ where: { reference: "CANCELAMENTO_VENDA", referenceId: sale.body.id, type: "DEVOLUCAO" } }), "movimento de devolução");
 
-  const cashState = await db.cashSession.findUnique({ where: { id: opened.body.id }, include: { movements: true } });
-  const ins = cashState?.movements.filter(m => ["ENTRADA", "REFORCO"].includes(m.kind)).reduce((a, m) => a + money(m.amount), 0) || 0;
-  const outs = cashState?.movements.filter(m => ["SAIDA", "SANGRIA"].includes(m.kind)).reduce((a, m) => a + money(m.amount), 0) || 0;
+  // CashSession -> CashMovement uses a nullable composite tenant key.
+  // Prisma relation includes can omit rows when both organizationId values are NULL;
+  // read the persisted movements by their scalar keys so the balance assertion is real.
+  const cashState = await db.cashSession.findUnique({
+    where: { id: opened.body.id },
+    select: { id: true, openingCash: true, organizationId: true }
+  });
+  const cashMovements = await db.cashMovement.findMany({
+    where: { sessionId: opened.body.id, organizationId: cashState?.organizationId ?? null }
+  });
+  const ins = cashMovements.filter(m => ["ENTRADA", "REFORCO"].includes(m.kind)).reduce((a, m) => a + money(m.amount), 0);
+  const outs = cashMovements.filter(m => ["SAIDA", "SANGRIA"].includes(m.kind)).reduce((a, m) => a + money(m.amount), 0);
   assert(Math.abs(100 + ins - outs - 100) < .01, "saldo do caixa após devolução");
 
   finance = await api("/api/financeiro", { headers });
@@ -413,8 +422,16 @@ async function main() {
   });
   assert(partialMovement && Math.abs(money(partialMovement.quantity) - 1) < .01, "movimento de devolução parcial");
 
-  const partialCash = await db.cashSession.findUnique({ where: { id: opened.body.id }, include: { movements: true } });
-  const partialRefundOut = partialCash?.movements.find(m => m.referenceId === partialSale.body.id && m.kind === "SAIDA" && m.description.includes("Reembolso de devolução parcial"));
+  // Query movements by scalar keys: nullable composite relation includes may hide
+  // valid cash movements for legacy/null-organization sessions.
+  const partialCashSession = await db.cashSession.findUnique({
+    where: { id: opened.body.id },
+    select: { organizationId: true }
+  });
+  const partialCashMovements = await db.cashMovement.findMany({
+    where: { sessionId: opened.body.id, organizationId: partialCashSession?.organizationId ?? null }
+  });
+  const partialRefundOut = partialCashMovements.find(m => m.referenceId === partialSale.body.id && m.kind === "SAIDA" && m.description.includes("Reembolso de devolução parcial"));
   assert(partialRefundOut && Math.abs(money(partialRefundOut.amount) - 120) < .01, "saída de caixa do reembolso parcial");
 
   let partialOverReturnFailed = false;
