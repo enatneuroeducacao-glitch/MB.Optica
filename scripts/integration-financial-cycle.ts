@@ -494,7 +494,21 @@ async function main() {
   assert(Number.isFinite(money(cashSummary.body.totals.expectedCash)), "saldo esperado do caixa");
   assert(Math.abs(money(cashSummary.body.totals.nonCashPayments)) < .01, "recebimentos estornados não entram no resumo");
   assert(Math.abs(money(cashSummary.body.totals.cashPayments) - 240) < .01, "recebimento em dinheiro incluído no resumo");
-  assert(Math.abs(money(cashSummary.body.totals.expectedCash) - (money(cashSummary.body.session.openingCash) + money(cashSummary.body.totals.cashPayments) + money(cashSummary.body.totals.entries) - money(cashSummary.body.totals.exits))) < .01, "saldo esperado corresponde aos recebimentos em dinheiro e às movimentações reais da sessão");
+  // Cash receipts already create ENTRADA movements. Do not add cashPayments
+  // again to expectedCash or the same sale is counted twice.
+  const cashSummarySession = await db.cashSession.findUnique({
+    where: { id: opened.body.id },
+    select: { id: true, openingCash: true, organizationId: true }
+  });
+  const persistedSummaryMovements = await db.cashMovement.findMany({
+    where: { sessionId: opened.body.id, organizationId: cashSummarySession?.organizationId ?? null }
+  });
+  const persistedEntries = persistedSummaryMovements.filter(m => ["ENTRADA", "REFORCO"].includes(m.kind)).reduce((sum, m) => sum + money(m.amount), 0);
+  const persistedExits = persistedSummaryMovements.filter(m => ["SAIDA", "SANGRIA"].includes(m.kind)).reduce((sum, m) => sum + money(m.amount), 0);
+  const persistedExpectedCash = money(cashSummarySession?.openingCash) + persistedEntries - persistedExits;
+  assert(Math.abs(money(cashSummary.body.totals.entries) - persistedEntries) < .01, "resumo do caixa inclui todas as entradas persistidas, inclusive registros legados");
+  assert(Math.abs(money(cashSummary.body.totals.exits) - persistedExits) < .01, "resumo do caixa inclui todas as saídas persistidas, inclusive registros legados");
+  assert(Math.abs(money(cashSummary.body.totals.expectedCash) - persistedExpectedCash) < .01, "saldo esperado corresponde às movimentações persistidas sem duplicar recebimentos em dinheiro");
   assert(money(cashSummary.body.totals.expectedCash) >= 0, "saldo esperado não negativo após os estornos e reembolso");
 
   let closeWithoutReasonFailed = false;
