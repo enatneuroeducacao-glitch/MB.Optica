@@ -279,7 +279,8 @@ export async function POST(req:Request){
         });
         if(method.isCash&&session){
           await tx.cashMovement.create({data:{
-            sessionId:session.id,
+            organizationId:session.organizationId??null,
+              sessionId:session.id,
             kind:"ENTRADA",
             amount:total,
             description:"Pagamento da venda #"+sale.number,
@@ -310,7 +311,8 @@ export async function POST(req:Request){
             payload: { amount, entryDate: payment.paidAt.toISOString(), description: "Recebimento da venda #" + sale.number, paymentMethodId: method.id, paymentMethodName: method.name, isCash: method.isCash, cardMachineId: null, cardFeeAmount: 0, cardNetAmount: amount, reference: payment.reference ?? null },
           });
           if(method.isCash&&session){
-            await tx.cashMovement.create({data:{sessionId:session.id,kind:"ENTRADA",amount,description:"Pagamento da venda #"+sale.number+" — composição mista",referenceId:sale.id}});
+            await tx.cashMovement.create({data:{organizationId:session.organizationId??null,
+              sessionId:session.id,kind:"ENTRADA",amount,description:"Pagamento da venda #"+sale.number+" — composição mista",referenceId:sale.id}});
           }
           if(!entryPayment) entryPayment=payment;
         }
@@ -369,7 +371,8 @@ export async function POST(req:Request){
           if(method.isCash){
             const session=await tx.cashSession.findFirst({where:{closedAt:null},orderBy:{openedAt:"desc"}});
             if(!session) throw new Error("Não há caixa aberto para registrar a entrada");
-            await tx.cashMovement.create({data:{sessionId:session.id,kind:"ENTRADA",amount:entryAmount,description:"Entrada da venda #"+sale.number,referenceId:sale.id}});
+            await tx.cashMovement.create({data:{organizationId:session.organizationId??null,
+              sessionId:session.id,kind:"ENTRADA",amount:entryAmount,description:"Entrada da venda #"+sale.number,referenceId:sale.id}});
           }
           entryPayment=await tx.payment.create({data:{saleId:sale.id,methodId:method.id,amount:entryAmount,reference:b.entryReference||undefined}});
           await enqueueAccountingEvent(tx, {
