@@ -50,6 +50,7 @@ export async function POST(req:Request,{params}:{params:Promise<{id:string}>}){
 
           await tx.cashMovement.create({
             data:{
+              organizationId:session.organizationId??null,
               sessionId:session.id,
               kind:"SAIDA",
               amount:payment.amount,
@@ -97,7 +98,8 @@ export async function POST(req:Request,{params}:{params:Promise<{id:string}>}){
             if(method.isCash){
               const session=await tx.cashSession.findFirst({where:{closedAt:null},orderBy:{openedAt:"desc"}});
               if(!session) throw new Error("É necessário um caixa aberto para devolver recebimento em dinheiro.");
-              await tx.cashMovement.create({data:{sessionId:session.id,kind:"SAIDA",amount:settlement.amount,description:"Devolução de recebimento da venda #"+sale.number,referenceId:sale.id}});
+              await tx.cashMovement.create({data:{organizationId:session.organizationId??null,
+              sessionId:session.id,kind:"SAIDA",amount:settlement.amount,description:"Devolução de recebimento da venda #"+sale.number,referenceId:sale.id}});
               cashRefunds++;
             }else{
               await tx.account.create({data:{type:"PAGAR",description:"Reembolso pendente da venda #"+sale.number,customerId:sale.customerId||undefined,saleId:sale.id,dueDate:new Date(),amount:settlement.amount,paidAmount:0,status:"PENDENTE",notes:reason+(reference?" | Referência do estorno: "+reference:"")}});
