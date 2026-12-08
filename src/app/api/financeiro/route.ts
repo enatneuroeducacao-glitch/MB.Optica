@@ -367,7 +367,8 @@ export async function POST(req:Request){
             if(!session) throw new Error("Não há caixa aberto para receber esta parcela");
             movement=await tx.cashMovement.create({
               data:{
-                sessionId:session.id,
+                organizationId:session.organizationId??null,
+              sessionId:session.id,
                 kind:"ENTRADA",
                 amount,
                 description:"Recebimento da parcela da venda #"+sale.number,
@@ -440,7 +441,8 @@ export async function POST(req:Request){
           const session=await tx.cashSession.findFirst({where:{closedAt:null},orderBy:{openedAt:"desc"}});
           if(!session) throw new Error("Não há caixa aberto para registrar esta liquidação em dinheiro.");
           cashMovement=await tx.cashMovement.create({data:{
-            sessionId:session.id,
+            organizationId:session.organizationId??null,
+              sessionId:session.id,
             kind:account.type==="RECEBER"?"ENTRADA":"SAIDA",
             amount,
             description:(account.type==="RECEBER"?"Recebimento: ":"Pagamento: ")+account.description,
@@ -477,7 +479,8 @@ export async function POST(req:Request){
       if(!session) throw new Error("Não há caixa aberto");
       const amount=Number(b.amount);
       if(!Number.isFinite(amount)||amount<=0) throw new Error("Valor inválido");
-      const movement=await db.cashMovement.create({data:{sessionId:session.id,kind:String(b.kind||"ENTRADA"),amount,description:String(b.description||"Lançamento financeiro"),referenceId:b.referenceId||undefined}});
+      const movement=await db.cashMovement.create({data:{organizationId:session.organizationId??null,
+              sessionId:session.id,kind:String(b.kind||"ENTRADA"),amount,description:String(b.description||"Lançamento financeiro"),referenceId:b.referenceId||undefined}});
       return NextResponse.json(movement,{status:201});
     }
     if(b.action==="CLOSE_CASH"){
