@@ -64,17 +64,30 @@ export async function POST(req:Request){
       if(!sellerMembership?.active) throw new Error("Vendedor não possui vínculo ativo com a organização.");
 
       let linkedOrder:any=null;
+      let linkedOrderItems:any[]=[];
       if(b.orderId){
-        linkedOrder=await tx.opticalOrder.findUnique({where:{id:String(b.orderId)},include:{items:true}});
+        // Load the order without Prisma's composite relation include. Legacy
+        // orders may have organizationId = NULL, so (orderId, organizationId)
+        // cannot reliably hydrate child rows through the generated relation.
+        linkedOrder=await tx.opticalOrder.findUnique({where:{id:String(b.orderId)}});
         if(!linkedOrder) throw new Error("Pedido óptico não encontrado");
         if(linkedOrder.customerId!==customer.id) throw new Error("Pedido óptico não pertence ao cliente");
-        if(linkedOrder.organizationId!==customer.organizationId){
+        const legacyOrderForOwner = isOwnerInstance()
+          && linkedOrder.organizationId===null
+          && customer.organizationId===tenant.organizationId;
+        if(linkedOrder.organizationId!==customer.organizationId && !legacyOrderForOwner){
           throw new Error("O pedido óptico está vinculado a uma organização diferente da ficha do cliente. Atualize o pedido antes de finalizar a venda.");
         }
-        if(linkedOrder.organizationId!==tenant.organizationId&&!(isOwnerInstance()&&linkedOrder.organizationId===null)){
+        if(linkedOrder.organizationId!==tenant.organizationId && !legacyOrderForOwner){
           throw new Error("Pedido óptico não pertence à organização ativa.");
         }
         if(["CANCELADO","DEVOLVIDO"].includes(linkedOrder.status)) throw new Error("Pedido óptico não pode gerar venda");
+        // Query children by persisted scalar keys, including NULL organization
+        // for legacy records. This preserves the real order lines.
+        linkedOrderItems=await tx.opticalOrderItem.findMany({
+          where:{orderId:linkedOrder.id,organizationId:linkedOrder.organizationId},
+          orderBy:{id:"asc"}
+        });
         const existingSale=await tx.sale.findUnique({where:{orderId:linkedOrder.id}});
         if(existingSale) throw new Error("Pedido óptico já possui uma venda");
       }
@@ -84,7 +97,7 @@ export async function POST(req:Request){
       // For an optical-order sale, the order is the authoritative source of its
       // line items. Do not rely on a potentially stale or incomplete browser payload.
       const saleItemsInput=saleType==="PEDIDO_OPTICO"&&linkedOrder
-        ? linkedOrder.items.map((item:any)=>({
+        ? linkedOrderItems.map((item:any)=>({
             productId:item.productId||undefined,
             description:item.description,
             quantity:item.quantity,
@@ -159,7 +172,9 @@ export async function POST(req:Request){
         data:{idempotencyKey: idempotencyKey ?? undefined,
           // Legacy customers remain unassigned until an approved data backfill;
           // new tenant customers always carry their organization's id.
-          organizationId:customer.organizationId,
+          // Keep the sale on the same legacy tenant key as its linked order.
+          // For a legacy NULL-tenant order this is allowed only for the owner instance.
+          organizationId:linkedOrder ? linkedOrder.organizationId : customer.organizationId,
           customerId:customer.id,
           sellerId:seller.id,
           saleType,
