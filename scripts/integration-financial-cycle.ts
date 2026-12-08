@@ -106,6 +106,56 @@ async function main() {
     data: { name: "CI Cliente Financeiro", cpfCnpj: `9${suffix.slice(-10)}`, active: true }
   });
 
+  // Regression: a legacy optical order may still have a NULL organizationId
+  // after its customer has been assigned to the active organization. The
+  // owner instance must be able to convert it into a sale without losing lines.
+  const tenantCustomer = await db.customer.create({
+    data: {
+      name: "CI Cliente com organização",
+      cpfCnpj: `8${suffix.slice(-10)}`,
+      organizationId: organization.id,
+      active: true
+    }
+  });
+  const lastOrderNumber = await db.opticalOrder.aggregate({ _max: { number: true } });
+  const legacyOrder = await db.opticalOrder.create({
+    data: {
+      number: (lastOrderNumber._max.number ?? 0) + 1,
+      organizationId: null,
+      customerId: tenantCustomer.id,
+      status: "PEDIDO",
+      total: 125
+    }
+  });
+  await db.opticalOrderItem.create({
+    data: {
+      orderId: legacyOrder.id,
+      organizationId: null,
+      description: "Lente CI pedido legado",
+      kind: "LENTE",
+      quantity: 1,
+      unitPrice: 125
+    }
+  });
+  const legacyOrderSale = await api("/api/sales", {
+    method: "POST", headers, body: JSON.stringify({
+      customerId: tenantCustomer.id,
+      sellerId: user.id,
+      saleType: "PEDIDO_OPTICO",
+      orderId: legacyOrder.id,
+      items: [{ description: "Payload antigo ignorado", quantity: 1, unitPrice: 1 }]
+    })
+  });
+  assert(legacyOrderSale.body.orderId === legacyOrder.id, "venda preserva o vínculo com o pedido óptico legado");
+  assert(money(legacyOrderSale.body.total) === 125, "venda importa o total real do pedido legado");
+  assert(legacyOrderSale.body.items?.length === 1, "venda importa as linhas do pedido legado mesmo com organizationId nulo");
+  assert(legacyOrderSale.body.items[0].description === "Lente CI pedido legado", "venda preserva a descrição original do item do pedido");
+  assert(legacyOrderSale.body.organizationId === null, "venda vinculada mantém a chave de organização legada para respeitar a relação composta");
+  const persistedLegacySaleItem = await db.saleItem.findFirst({
+    where: { saleId: legacyOrderSale.body.id, organizationId: null }
+  });
+  assert(persistedLegacySaleItem?.description === "Lente CI pedido legado", "item da venda legada foi persistido corretamente");
+
   const prescription = await api("/api/prescriptions", {
     method: "POST", headers, body: JSON.stringify({
       customerId: customer.id, professional: "CI Optometrista",
