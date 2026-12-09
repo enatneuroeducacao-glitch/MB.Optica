@@ -551,6 +551,43 @@ async function main() {
   assert(closed.body.session?.closedAt, "fechamento do caixa com motivo obrigatório");
   assert(Math.abs(money(closed.body.difference) - (100 - money(closed.body.expected))) < .01, "cálculo da diferença no fechamento");
 
+  // Verify the confirmed October cutover: a legacy sale before 17/10 is excluded,
+  // while the post-cutover sale is used consistently by reports, target and finance.
+  await db.sale.update({where:{id:sale.body.id},data:{canceled:false,createdAt:new Date("2026-10-16T15:00:00.000Z")}});
+  await db.sale.update({where:{id:partialSale.body.id},data:{createdAt:new Date("2026-10-20T15:00:00.000Z")}});
+  const partialPaymentForOctober = await db.payment.findFirst({where:{saleId:partialSale.body.id,reversedAt:null}});
+  if(!partialPaymentForOctober?.id) throw new Error("ASSERTION: pagamento ativo disponível para teste de competência");
+  await db.payment.update({where:{id:partialPaymentForOctober.id},data:{paidAt:new Date("2026-11-15T15:00:00.000Z")}});
+  const confirmedOctoberStart = new Date("2026-10-17T03:00:00.000Z");
+  const novemberStart = new Date("2026-11-01T03:00:00.000Z");
+  const decemberStart = new Date("2026-12-01T03:00:00.000Z");
+  const expectedOctoberSales = await db.sale.aggregate({
+    where:{canceled:false,createdAt:{gte:confirmedOctoberStart,lt:novemberStart}},
+    _count:{_all:true},
+    _sum:{total:true}
+  });
+  const expectedOctoberIds = (await db.sale.findMany({
+    where:{canceled:false,createdAt:{gte:confirmedOctoberStart,lt:novemberStart}},
+    select:{id:true}
+  })).map((item:any)=>item.id);
+  const expectedNovemberReceipts = await db.payment.aggregate({
+    where:{saleId:{in:expectedOctoberIds},reversedAt:null,paidAt:{gte:novemberStart,lt:decemberStart}},
+    _sum:{amount:true}
+  });
+  const [octoberReports,octoberTarget,octoberFinance] = await Promise.all([
+    api("/api/relatorios",{headers}),
+    api("/api/reports/monthly-target",{headers}),
+    api("/api/financeiro",{headers})
+  ]);
+  const reportOctober = octoberReports.body.sales.monthly.find((item:any)=>item.month==="2026-10");
+  const targetOctober = octoberTarget.body.basis.find((item:any)=>item.month==="2026-10");
+  assert(Number(reportOctober?.sales)===expectedOctoberSales._count._all,"relatórios contam somente vendas a partir de 17/10");
+  assert(Math.abs(money(reportOctober?.total)-money(expectedOctoberSales._sum.total))<.01,"relatórios usam faturamento real das vendas confirmadas de outubro");
+  assert(Math.abs(money(targetOctober?.total)-money(expectedOctoberSales._sum.total))<.01,"meta adaptativa usa o mesmo faturamento confirmado de outubro");
+  assert(Math.abs(money(octoberFinance.body.octoberReconciliation.salesRevenue)-money(expectedOctoberSales._sum.total))<.01,"financeiro concilia faturamento de outubro com os relatórios");
+  assert(Math.abs(money(octoberFinance.body.octoberReconciliation.receivedInNovember)-money(expectedNovemberReceipts._sum.amount))<.01,"financeiro atribui recebimentos de outubro pagos em novembro ao fluxo de caixa de novembro");
+  assert(Math.abs(money(octoberReports.body.octoberReconciliation.receivedInNovember)-money(expectedNovemberReceipts._sum.amount))<.01,"relatórios exibem recebimentos de novembro vinculados às vendas de outubro");
+
   console.log("INTEGRATION_FINANCIAL_CYCLE: PASS");
   console.log(JSON.stringify({ sale: sale.body.id, stock: money(currentLot?.quantity), received: money(finance.body.summary.received) }));
 }
