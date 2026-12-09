@@ -39,8 +39,6 @@ export async function GET(){
     const customerById=new Map(relatedCustomers.map((customer:any)=>[customer.id,customer]));
     const ordersWithCustomer=orders.map((order:any)=>({...order,customer:customerById.get(order.customerId)||null}));
     const appointmentsWithCustomer=appointments.map((appointment:any)=>({...appointment,customer:customerById.get(appointment.customerId)||null}));
-    const paymentsBySale=new Map<string,any[]>();
-    for(const payment of salePayments){const list=paymentsBySale.get(payment.saleId)||[];list.push(payment);paymentsBySale.set(payment.saleId,list);}
     const cashSessionsWithMovements=cashSessions.map((session:any)=>({
       ...session,
       movements:cashMovements.filter((movement:any)=>movement.sessionId===session.id&&movement.organizationId===session.organizationId)
