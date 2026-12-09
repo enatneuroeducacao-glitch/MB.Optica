@@ -480,8 +480,6 @@ export async function GET(){
       orderBy:{createdAt:"desc"},
       take:100,
       include:{
-        payments:{include:{method:{select:{id:true,name:true,isCash:true}},cardMachine:{select:{id:true,name:true}}},orderBy:{paidAt:"asc"}},
-        accounts:{orderBy:{dueDate:"asc"}},
         fiscalDocument:true,
         frameAdaptationOrder:true
       }
@@ -491,14 +489,37 @@ export async function GET(){
     const sellerIds=Array.from(new Set<string>(rows.map((sale:any)=>sale.sellerId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
     const orderIds=Array.from(new Set<string>(rows.map((sale:any)=>sale.orderId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
     const saleIds=rows.map((sale:any)=>sale.id);
-    const [customers,sellers,orders,items]=await Promise.all([
+    const [customers,sellers,orders,items,payments,accounts]=await Promise.all([
       customerIds.length?db.customer.findMany({where:{id:{in:customerIds}},select:{id:true,name:true,cpfCnpj:true,phone:true}}):Promise.resolve([]),
       sellerIds.length?db.user.findMany({where:{id:{in:sellerIds}},select:{id:true,name:true}}):Promise.resolve([]),
       orderIds.length?db.opticalOrder.findMany({where:{id:{in:orderIds}},select:{id:true,number:true,status:true}}):Promise.resolve([]),
-      saleIds.length?db.saleItem.findMany({where:{saleId:{in:saleIds}}}):Promise.resolve([])
+      saleIds.length?db.saleItem.findMany({where:{saleId:{in:saleIds}}}):Promise.resolve([]),
+      saleIds.length?db.payment.findMany({where:{saleId:{in:saleIds}},orderBy:{paidAt:"asc"}}):Promise.resolve([]),
+      saleIds.length?db.account.findMany({where:{saleId:{in:saleIds}},orderBy:{dueDate:"asc"}}):Promise.resolve([])
     ]);
     const productIds=Array.from(new Set<string>(items.map((item:any)=>item.productId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
     const products=productIds.length?await db.product.findMany({where:{id:{in:productIds}},select:{id:true,code:true,description:true}}):[];
+    const methodIds=Array.from(new Set<string>(payments.map((payment:any)=>payment.methodId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
+    const cardMachineIds=Array.from(new Set<string>(payments.map((payment:any)=>payment.cardMachineId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
+    const [paymentMethods,cardMachines]=await Promise.all([
+      methodIds.length?db.paymentMethod.findMany({where:{id:{in:methodIds}},select:{id:true,name:true,isCash:true}}):Promise.resolve([]),
+      cardMachineIds.length?db.cardMachine.findMany({where:{id:{in:cardMachineIds}},select:{id:true,name:true}}):Promise.resolve([])
+    ]);
+    const paymentMethodById=new Map(paymentMethods.map((method:any)=>[method.id,method]));
+    const cardMachineById=new Map(cardMachines.map((machine:any)=>[machine.id,machine]));
+    const paymentsBySale=new Map<string,any[]>();
+    for(const payment of payments){
+      const list=paymentsBySale.get(payment.saleId)||[];
+      list.push({...payment,method:paymentMethodById.get(payment.methodId)||null,cardMachine:payment.cardMachineId?cardMachineById.get(payment.cardMachineId)||null:null});
+      paymentsBySale.set(payment.saleId,list);
+    }
+    const accountsBySale=new Map<string,any[]>();
+    for(const account of accounts){
+      if(!account.saleId) continue;
+      const list=accountsBySale.get(account.saleId)||[];
+      list.push(account);
+      accountsBySale.set(account.saleId,list);
+    }
     const customerById=new Map(customers.map((customer:any)=>[customer.id,customer]));
     const sellerById=new Map(sellers.map((seller:any)=>[seller.id,seller]));
     const orderById=new Map(orders.map((order:any)=>[order.id,order]));
@@ -514,7 +535,9 @@ export async function GET(){
       customer:sale.customerId?customerById.get(sale.customerId)||null:null,
       seller:sellerById.get(sale.sellerId)||null,
       order:sale.orderId?orderById.get(sale.orderId)||null:null,
-      items:itemsBySale.get(sale.id)||[]
+      items:itemsBySale.get(sale.id)||[],
+      payments:paymentsBySale.get(sale.id)||[],
+      accounts:accountsBySale.get(sale.id)||[]
     }));
     return NextResponse.json(hydrated);
   }catch(error){

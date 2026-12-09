@@ -198,9 +198,13 @@ async function main() {
   const salesList = await api("/api/sales", { headers });
   const atomicSaleListed = salesList.body.find((item:any) => item.id === atomicSale.body.id);
   assert(atomicSaleListed?.customer?.name === customer.name && atomicSaleListed?.items?.length === 1, "venda legada exibe cliente e itens por ID");
+  assert(atomicSaleListed?.payments?.length === 1 && money(atomicSaleListed.payments[0].amount) === 15, "listagem de vendas recupera pagamento com organizationId nulo");
+  assert(atomicSaleListed?.payments[0].method?.name === cash.name, "listagem de vendas recupera meio de pagamento legado por ID");
 
   let atomicFinance = await api("/api/financeiro", { headers });
   assert(Math.abs(money(atomicFinance.body.summary.received) - 15) < .01, "financeiro reconhece recebimento da venda atômica");
+  const atomicFinanceSale = atomicFinance.body.sales.find((item:any) => item.id === atomicSale.body.id);
+  assert(atomicFinanceSale?.customer?.name === customer.name, "centro financeiro hidrata cliente de venda legada por ID");
   const businessMonthParts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit" }).formatToParts(new Date());
   const businessPart = (type: string) => Number(businessMonthParts.find(part => part.type === type)?.value || 0);
   const businessMonthStart = new Date(Date.UTC(businessPart("year"), businessPart("month") - 1, 1, 3));
@@ -510,6 +514,24 @@ async function main() {
   assert(Math.abs(money(cashSummary.body.totals.exits) - persistedExits) < .01, "resumo do caixa inclui todas as saídas persistidas, inclusive registros legados");
   assert(Math.abs(money(cashSummary.body.totals.expectedCash) - persistedExpectedCash) < .01, "saldo esperado corresponde às movimentações persistidas sem duplicar recebimentos em dinheiro");
   assert(money(cashSummary.body.totals.expectedCash) >= 0, "saldo esperado não negativo após os estornos e reembolso");
+
+  const [dashboardConsistency, reportConsistency, financeConsistency] = await Promise.all([
+    api("/api/dashboard", { headers }),
+    api("/api/relatorios", { headers }),
+    api("/api/financeiro", { headers })
+  ]);
+  assert(Math.abs(money(dashboardConsistency.body.cashBalance) - persistedExpectedCash) < .01, "dashboard calcula caixa com movimentações legadas organizationId nulo");
+  assert(Math.abs(money(reportConsistency.body.summary.cashBalance) - persistedExpectedCash) < .01, "relatórios calculam caixa com movimentações legadas organizationId nulo");
+  const currentMonthKey = businessPart("year") + "-" + String(businessPart("month")).padStart(2, "0");
+  const reportMonth = reportConsistency.body.sales.monthly.find((row:any) => row.month === currentMonthKey);
+  const currentMonthAggregate = await db.sale.aggregate({
+    where: { canceled: false, createdAt: { gte: businessMonthStart, lt: nextBusinessMonthStart } },
+    _count: { _all: true },
+    _sum: { total: true }
+  });
+  assert(Number(reportMonth?.sales) === currentMonthAggregate._count._all, "relatório e financeiro usam a mesma quantidade de vendas da competência");
+  assert(Math.abs(money(reportMonth?.total) - money(currentMonthAggregate._sum.total)) < .01, "relatório e financeiro usam o mesmo faturamento da competência");
+  assert(Math.abs(money(financeConsistency.body.summary.monthRevenue) - money(reportMonth?.total)) < .01, "faturamento do centro financeiro coincide com o relatório mensal");
 
   let closeWithoutReasonFailed = false;
   try {
