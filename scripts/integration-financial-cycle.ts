@@ -203,6 +203,8 @@ async function main() {
 
   let atomicFinance = await api("/api/financeiro", { headers });
   assert(Math.abs(money(atomicFinance.body.summary.received) - 15) < .01, "financeiro reconhece recebimento da venda atômica");
+  const atomicFinanceSale = atomicFinance.body.sales.find((item:any) => item.id === atomicSale.body.id);
+  assert(atomicFinanceSale?.customer?.name === customer.name, "centro financeiro hidrata cliente de venda legada por ID");
   const businessMonthParts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit" }).formatToParts(new Date());
   const businessPart = (type: string) => Number(businessMonthParts.find(part => part.type === type)?.value || 0);
   const businessMonthStart = new Date(Date.UTC(businessPart("year"), businessPart("month") - 1, 1, 3));
@@ -221,8 +223,6 @@ async function main() {
   });
   atomicFinance = await api("/api/financeiro", { headers });
   assert(Math.abs(money(atomicFinance.body.summary.received)) < .01, "estorno da venda atômica remove recebimento do resumo");
-  const atomicFinanceSale = atomicFinance.body.sales.find((item:any) => item.id === atomicSale.body.id);
-  assert(atomicFinanceSale?.customer?.name === customer.name, "centro financeiro hidrata cliente de venda legada por ID");
 
   let immediateWithoutMethodFailed = false;
   try {
