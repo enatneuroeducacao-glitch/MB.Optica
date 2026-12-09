@@ -43,8 +43,15 @@ export async function PATCH(req:Request,{params}:{params:Promise<{id:string}>}){
     const targetIndex=forwardFlow.indexOf(b.status);
     const isForwardTransition=currentIndex>=0&&targetIndex>currentIndex;
     const specialTransitions:Record<string,string[]>={
+      ORCAMENTO:["CANCELADO"],
+      APROVADO:["CANCELADO"],
+      PEDIDO:["CANCELADO"],
+      AGUARDANDO_LABORATORIO:["CANCELADO"],
+      EM_PRODUCAO:["CANCELADO"],
+      RECEBIDO:["CANCELADO"],
       CONFERENCIA:["RETORNO_GARANTIA","CANCELADO"],
       RETORNO_GARANTIA:["AGUARDANDO_LABORATORIO","CANCELADO"],
+      PRONTO:["CANCELADO"],
       ENTREGUE:["DEVOLVIDO"]
     };
     if(current.status===b.status){
