@@ -556,7 +556,7 @@ async function main() {
   await db.sale.update({where:{id:sale.body.id},data:{canceled:false,createdAt:new Date("2026-10-16T15:00:00.000Z")}});
   await db.sale.update({where:{id:partialSale.body.id},data:{createdAt:new Date("2026-10-20T15:00:00.000Z")}});
   const partialPaymentForOctober = await db.payment.findFirst({where:{saleId:partialSale.body.id,reversedAt:null}});
-  assert(partialPaymentForOctober?.id, "pagamento ativo disponível para teste de competência");
+  if(!partialPaymentForOctober?.id) throw new Error("ASSERTION: pagamento ativo disponível para teste de competência");
   await db.payment.update({where:{id:partialPaymentForOctober.id},data:{paidAt:new Date("2026-11-15T15:00:00.000Z")}});
   const confirmedOctoberStart = new Date("2026-10-17T03:00:00.000Z");
   const novemberStart = new Date("2026-11-01T03:00:00.000Z");
@@ -586,6 +586,7 @@ async function main() {
   assert(Math.abs(money(targetOctober?.total)-money(expectedOctoberSales._sum.total))<.01,"meta adaptativa usa o mesmo faturamento confirmado de outubro");
   assert(Math.abs(money(octoberFinance.body.octoberReconciliation.salesRevenue)-money(expectedOctoberSales._sum.total))<.01,"financeiro concilia faturamento de outubro com os relatórios");
   assert(Math.abs(money(octoberFinance.body.octoberReconciliation.receivedInNovember)-money(expectedNovemberReceipts._sum.amount))<.01,"financeiro atribui recebimentos de outubro pagos em novembro ao fluxo de caixa de novembro");
+  assert(Math.abs(money(octoberReports.body.octoberReconciliation.receivedInNovember)-money(expectedNovemberReceipts._sum.amount))<.01,"relatórios exibem recebimentos de novembro vinculados às vendas de outubro");
 
   console.log("INTEGRATION_FINANCIAL_CYCLE: PASS");
   console.log(JSON.stringify({ sale: sale.body.id, stock: money(currentLot?.quantity), received: money(finance.body.summary.received) }));
