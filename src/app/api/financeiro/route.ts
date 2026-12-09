@@ -210,7 +210,9 @@ export async function GET(req:Request){
         const session=await db.cashSession.findUnique({where:{id:movement.sessionId}});
         const movements=session?await db.cashMovement.findMany({where:{sessionId:session.id,organizationId:session.organizationId},orderBy:{createdAt:"asc"}}):[];
         const linkedSale=movement.referenceId?await db.sale.findUnique({where:{id:movement.referenceId},select:{id:true,number:true,total:true,createdAt:true,canceled:true}}):null;
-        integrityRecord={entity:"CashMovement",id:movement.id,movement,session,movements,linkedSale,referenceExists:Boolean(linkedSale)};
+        const describedSaleNumber=String(movement.description||"").match(/venda\\s+#?(\\d+)/i)?.[1];
+        const saleByNumber=!linkedSale&&describedSaleNumber?await db.sale.findUnique({where:{number:Number(describedSaleNumber)},select:{id:true,number:true,total:true,createdAt:true,canceled:true}}):null;
+        integrityRecord={entity:"CashMovement",id:movement.id,movement,session,movements,linkedSale,saleByNumber,referenceExists:Boolean(linkedSale),referenceMismatch:Boolean(saleByNumber&&movement.referenceId!==saleByNumber.id)};
       }
     }
     return NextResponse.json({accounts,sales:salesWithPayments,methods,openCash:openCashWithMovements,integrityRecord,historicalBilling,payroll:{settings,payrollRecords,recommendation:payrollRecommendation,taxRules:(settings as any).taxRules||DEFAULT_TAX_RULES},summary:{receivable,payable,writtenOff,received,todayReceived,dueToday:dueToday.length,cashBalance:cashIn-cashOut,monthSalesCount:monthlySalesAggregate._count._all,monthRevenue:money(monthlySalesAggregate._sum.total),ticket:monthlySalesAggregate._count._all?money(monthlySalesAggregate._sum.total)/monthlySalesAggregate._count._all:0}});
