@@ -515,6 +515,7 @@ export async function GET(){
     }
     const accountsBySale=new Map<string,any[]>();
     for(const account of accounts){
+      if(!account.saleId) continue;
       const list=accountsBySale.get(account.saleId)||[];
       list.push(account);
       accountsBySale.set(account.saleId,list);
