@@ -32,7 +32,7 @@ export async function GET(){
     ]);
     return NextResponse.json({
       month:businessMonthKey(now),
-      previousMonth:businessMonthKey(new Date(previousMonthStart.getTime()+3*60*60*1000)),
+      previousMonth:businessMonthKey(previousMonthStart),
       current:metric(current),
       previous:metric(previous)
     });
