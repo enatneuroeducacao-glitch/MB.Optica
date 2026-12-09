@@ -192,7 +192,7 @@ export default function Relatorios(){
    const historicalMap=new Map<string,any>(historicalRows.map((x:any)=>[x.month,x]));
    const manualMap=new Map<string,any>((manualHistorical||[]).map((x:any)=>[String(x.month),{month:String(x.month),sales:n(x.sales),total:n(x.total),received:0,partial:false,origin:"Manual"}]));
    const operationalMap=new Map<string,any>(operational.map((x:any)=>[x.month,x]));
-   const months=[...new Set<string>([...operationalMap.keys(),...historicalMap.keys(),...manualMap.keys()])].sort();
+   const months=[...new Set<string>([...operationalMap.keys(),...historicalMap.keys(),...manualMap.keys(),...(currentTarget?.month?[currentTarget.month]:[])])].sort();
    const monthly=months.map((month:string)=>{const op=operationalMap.get(month),manual=manualMap.get(month),historic=historicalMap.get(month);if(op&&(op.sales>0||op.total>0))return {...op,partial:false};if(manual)return manual;if(historic)return historic;return {month,sales:0,total:0,received:0,partial:false,origin:"—"};});
    const current=monthly[monthly.length-1]||{month:"—",sales:0,total:0,received:0,partial:false};
    const previous=monthly.filter((x:any)=>x.month<current.month&&n(x.total)>0).slice(-1)[0]||{month:"—",sales:0,total:0,received:0};
