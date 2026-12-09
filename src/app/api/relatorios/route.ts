@@ -17,10 +17,10 @@ export async function GET(){
       db.customer.findMany({select:{id:true,name:true,cpfCnpj:true,phone:true,active:true,createdAt:true}}),
       db.product.findMany({include:{category:{select:{name:true}},supplier:{select:{name:true}},lots:{where:{archived:false},select:{quantity:true}}}}),
       db.opticalOrder.findMany({include:{customer:{select:{name:true}},seller:{select:{name:true}},items:true,events:true},orderBy:{createdAt:"desc"},take:1000}),
-      db.sale.findMany({include:{payments:{include:{method:{select:{name:true}}}},accounts:true,fiscalDocument:true},orderBy:{createdAt:"desc"},take:1000}),
+      db.sale.findMany({include:{accounts:true,fiscalDocument:true},orderBy:{createdAt:"desc"},take:1000}),
       db.account.findMany({include:{customer:{select:{name:true}},supplier:{select:{name:true}},sale:{select:{number:true}}}}),
       db.accountSettlement.findMany({orderBy:{paidAt:"desc"},take:2000}),
-      db.cashSession.findMany({include:{movements:true},orderBy:{openedAt:"desc"},take:365}),
+      db.cashSession.findMany({orderBy:{openedAt:"desc"},take:365}),
       db.stockMovement.findMany({include:{product:{select:{code:true,description:true,cost:true,salePrice:true}}},orderBy:{createdAt:"desc"},take:2000}),
       db.quote.findMany({include:{customer:{select:{name:true}},seller:{select:{name:true}},items:true,order:true},orderBy:{createdAt:"desc"},take:1000}),
       db.prescription.findMany({include:{customer:{select:{name:true}}},orderBy:{date:"desc"},take:1000}),
@@ -36,13 +36,29 @@ export async function GET(){
     const reportCustomerIds=Array.from(new Set<string>(sales.map((sale:any)=>sale.customerId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
     const reportSellerIds=Array.from(new Set<string>(sales.map((sale:any)=>sale.sellerId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
     const reportSaleIds=sales.map((sale:any)=>sale.id);
-    const [reportCustomers,reportSellers,reportSaleItems]=await Promise.all([
+    const [reportCustomers,reportSellers,reportSaleItems,reportPayments]=await Promise.all([
       reportCustomerIds.length?db.customer.findMany({where:{id:{in:reportCustomerIds}},select:{id:true,name:true}}):Promise.resolve([]),
       reportSellerIds.length?db.user.findMany({where:{id:{in:reportSellerIds}},select:{id:true,name:true}}):Promise.resolve([]),
-      reportSaleIds.length?db.saleItem.findMany({where:{saleId:{in:reportSaleIds}}}):Promise.resolve([])
+      reportSaleIds.length?db.saleItem.findMany({where:{saleId:{in:reportSaleIds}}}):Promise.resolve([]),
+      reportSaleIds.length?db.payment.findMany({where:{saleId:{in:reportSaleIds}},orderBy:{paidAt:"asc"}}):Promise.resolve([])
     ]);
     const reportProductIds=Array.from(new Set<string>(reportSaleItems.map((item:any)=>item.productId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
     const reportProducts=reportProductIds.length?await db.product.findMany({where:{id:{in:reportProductIds}},select:{id:true,code:true,description:true}}):[];
+    const reportMethodIds=Array.from(new Set<string>(reportPayments.map((payment:any)=>payment.methodId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
+    const reportMethods=reportMethodIds.length?await db.paymentMethod.findMany({where:{id:{in:reportMethodIds}},select:{id:true,name:true}}):[];
+    const reportMethodById=new Map(reportMethods.map((method:any)=>[method.id,method]));
+    const reportPaymentsBySale=new Map<string,any[]>();
+    for(const payment of reportPayments){
+      const list=reportPaymentsBySale.get(payment.saleId)||[];
+      list.push({...payment,method:{name:reportMethodById.get(payment.methodId)||"Não informado"}});
+      reportPaymentsBySale.set(payment.saleId,list);
+    }
+    const cashSessionPairs=cashSessions.map((session:any)=>({sessionId:session.id,organizationId:session.organizationId}));
+    const reportCashMovements=cashSessionPairs.length?await db.cashMovement.findMany({where:{OR:cashSessionPairs},orderBy:{createdAt:"asc"}}):[];
+    const cashSessionsWithMovements=cashSessions.map((session:any)=>({
+      ...session,
+      movements:reportCashMovements.filter((movement:any)=>movement.sessionId===session.id&&movement.organizationId===session.organizationId)
+    }));
     const reportCustomerById=new Map(reportCustomers.map((customer:any)=>[customer.id,customer]));
     const reportSellerById=new Map(reportSellers.map((seller:any)=>[seller.id,seller]));
     const reportProductById=new Map(reportProducts.map((product:any)=>[product.id,product]));
@@ -56,7 +72,8 @@ export async function GET(){
       ...sale,
       customer:sale.customerId?reportCustomerById.get(sale.customerId)||null:null,
       seller:reportSellerById.get(sale.sellerId)||null,
-      items:reportItemsBySale.get(sale.id)||[]
+      items:reportItemsBySale.get(sale.id)||[],
+      payments:reportPaymentsBySale.get(sale.id)||[]
     }));
 
     // Resolve settlements by the required accountId instead of relying on a nullable
@@ -80,7 +97,7 @@ export async function GET(){
     const payablePaid=settlementsWithAccount.filter((x:any)=>x.account?.type==="PAGAR").reduce((a:number,x:any)=>a+n(x.amount),0);
     const receivable=accounts.filter((a:any)=>a.type==="RECEBER"&&a.status!=="PAGO"&&a.status!=="CANCELADO").reduce((a:number,x:any)=>a+Math.max(0,n(x.amount)-n(x.paidAmount)),0);
     const payable=accounts.filter((a:any)=>a.type==="PAGAR"&&a.status!=="PAGO"&&a.status!=="CANCELADO").reduce((a:number,x:any)=>a+Math.max(0,n(x.amount)-n(x.paidAmount)),0);
-    const cashSessionsOpen=cashSessions.filter((c:any)=>!c.closedAt);
+    const cashSessionsOpen=cashSessionsWithMovements.filter((c:any)=>!c.closedAt);
     const cashBalance=cashSessionsOpen.reduce((total:number,c:any)=>total+n(c.openingCash)+c.movements.filter((m:any)=>["ENTRADA","REFORCO"].includes(m.kind)).reduce((a:number,m:any)=>a+n(m.amount),0)-c.movements.filter((m:any)=>["SAIDA","SANGRIA"].includes(m.kind)).reduce((a:number,m:any)=>a+n(m.amount),0),0);
 
     const stock=products.map((p:any)=>{
@@ -114,7 +131,7 @@ export async function GET(){
     const inconsistencies:Array<{severity:string;type:string;message:string;entity?:string;entityId?:string}>=[];
     const push=(severity:string,type:string,message:string,entity?:string,entityId?:string)=>{inconsistencies.push({severity,type,message,entity,entityId})};
 
-    cashSessions.forEach((session:any)=>{
+    cashSessionsWithMovements.forEach((session:any)=>{
       const entries=session.movements.filter((m:any)=>["ENTRADA","REFORCO"].includes(m.kind)).reduce((sum:number,m:any)=>sum+n(m.amount),0);
       const exits=session.movements.filter((m:any)=>["SAIDA","SANGRIA"].includes(m.kind)).reduce((sum:number,m:any)=>sum+n(m.amount),0);
       const expected=n(session.openingCash)+entries-exits;
@@ -170,7 +187,7 @@ export async function GET(){
       sales:{monthly,paymentMethods:Object.entries(paymentMap).map(([name,value])=>({name,value})),bySeller:Object.entries(sellerMap).map(([name,total])=>({name,total})),topItems},
       stock:{items:stock,lowStock,zeroStock,recentMovements:stockMovements.slice(0,100)},
       orders:{byStatus:orderStatus,recent:orders.slice(0,100).map((o:any)=>({number:o.number,status:o.status,customer:o.customer?.name||"Cliente não identificado",seller:o.seller?.name||"",laboratory:o.laboratory||"",dueDate:o.dueDate,createdAt:o.createdAt}))},
-      finance:{accounts:accounts.slice(0,300),settlements:settlementsWithAccount.slice(0,300),cashSessions:cashSessions.slice(0,90),timeTracking:{enabled:storeSettings?.timeTrackingEnabled??true,shiftStartTime:storeSettings?.shiftStartTime||"09:00",shiftEndTime:storeSettings?.shiftEndTime||"18:00",timezone:storeSettings?.timezone||"America/Sao_Paulo"}},
+      finance:{accounts:accounts.slice(0,300),settlements:settlementsWithAccount.slice(0,300),cashSessions:cashSessionsWithMovements.slice(0,90),timeTracking:{enabled:storeSettings?.timeTrackingEnabled??true,shiftStartTime:storeSettings?.shiftStartTime||"09:00",shiftEndTime:storeSettings?.shiftEndTime||"18:00",timezone:storeSettings?.timezone||"America/Sao_Paulo"}},
       customers:{new30:customers.filter((c:any)=>c.createdAt>=thirtyDaysAgo).length,active:customers.filter((c:any)=>c.active).length,withPhone:customers.filter((c:any)=>c.phone).length,withoutDocument:customers.filter((c:any)=>!c.cpfCnpj).length},
       quotes:{open:quotes.filter((q:any)=>q.status==="ABERTO").length,expired:quotes.filter((q:any)=>q.status==="ABERTO"&&q.validUntil&&q.validUntil<today).length,converted:quotes.filter((q:any)=>q.order).length},
       prescriptions:{total:prescriptions.length,valid:prescriptions.filter((p:any)=>!p.validUntil||p.validUntil>=today).length,expired:prescriptions.filter((p:any)=>p.validUntil&&p.validUntil<today).length},
