@@ -1,4 +1,6 @@
 import {NextResponse} from "next/server";
+import {readFile} from "node:fs/promises";
+import {join} from "node:path";
 import {Prisma} from "@prisma/client";
 import {db} from "@/lib/db";
 import {requireRoleAndPermission} from "@/lib/auth";
@@ -80,7 +82,7 @@ export async function GET(){
     const nextMonthStart=new Date(Date.UTC(localYear,localMonth,1,3));
     const todayStart=new Date(Date.UTC(localYear,localMonth-1,localDay,3));
     const tomorrowStart=new Date(todayStart.getTime()+24*60*60*1000);
-    const [accounts,sales,monthlySalesAggregate,todayPayments,allReceivedPayments,openCash,methods,payrollSettings,fiscalConfig,payrollRecords,legacySales,legacyAggregates]=await Promise.all([
+    const [accounts,sales,monthlySalesAggregate,todayPayments,allReceivedPayments,openCash,methods,payrollSettings,fiscalConfig,payrollRecords,legacySales,legacyAggregates,operationalMonthlySales,historicalText]=await Promise.all([
       db.account.findMany({orderBy:{dueDate:"asc"},take:200,include:{customer:{select:{id:true,name:true}},supplier:{select:{id:true,name:true}},sale:{select:{number:true}},settlements:{orderBy:{paidAt:"desc"},include:{paymentMethod:{select:{name:true}}}}}}),
       db.sale.findMany({where:{canceled:false},orderBy:{createdAt:"desc"},take:100}),
       db.sale.aggregate({where:{canceled:false,createdAt:{gte:monthStart,lt:nextMonthStart}},_count:{_all:true},_sum:{total:true}}),
@@ -92,7 +94,9 @@ export async function GET(){
       db.fiscalConfig.findFirst({where:{active:true},orderBy:{updatedAt:"desc"}}),
       db.payrollRecord.findMany({orderBy:{competence:"desc"},take:60}),
       db.legacyRecord.findMany({where:{collectionKey:"Venda",source:"BEEPSTART"},select:{payload:true}}),
-      db.legacyRecord.findMany({where:{collectionKey:"FATURAMENTO_MENSAL",source:"BEEPSTART_AGREGADO"},select:{payload:true}})
+      db.legacyRecord.findMany({where:{collectionKey:"FATURAMENTO_MENSAL",source:"BEEPSTART_AGREGADO"},select:{payload:true}}),
+      db.sale.findMany({where:{canceled:false,createdAt:{gte:new Date(Date.UTC(2026,9,17,3))}},select:{createdAt:true,total:true}}),
+      readFile(join(process.cwd(),"public","beepstart-historico-mensal.json"),"utf8").catch(()=>"{\"monthly\":[]}")
     ]);
     let settings=payrollSettings;
     if(!settings){
@@ -176,11 +180,15 @@ export async function GET(){
     const cashMovements=openCashWithMovements?.movements||[];
     const cashIn=money(openCash?.openingCash)+cashMovements.filter(m=>["ENTRADA","REFORCO"].includes(m.kind)).reduce((a,m)=>a+money(m.amount),0);
     const cashOut=cashMovements.filter(m=>["SAIDA","SANGRIA"].includes(m.kind)).reduce((a,m)=>a+money(m.amount),0);
-    const historicalBillingRows=legacyAggregates.map((r:any)=>{
-      const p=r.payload||{};
-      return {month:String(p.month||r.legacyId||""),total:Math.round(Number(p.total||0)*100)/100};
-    }).filter((r:any)=>/^\d{4}-(0[1-9]|1[0-2])$/.test(r.month)).sort((a:any,b:any)=>a.month.localeCompare(b.month));
-    const historicalBilling={months:historicalBillingRows,total:Math.round(historicalBillingRows.reduce((sum:number,r:any)=>sum+r.total,0)*100)/100,source:"BEEPSTART_AGREGADO"};
+    const historicalPayload=JSON.parse(historicalText);
+    const historicalMap=new Map<string,any>((historicalPayload?.monthly||[]).map((row:any)=>[String(row.month),{month:String(row.month),total:money(row.total),sales:money(row.sales),partial:Boolean(row.partial),source:"BeepStart backup"}]));
+    const aggregateMap=new Map<string,any>();
+    for(const record of legacyAggregates){const payload=record.payload||{};const month=String(payload.month||record.legacyId||"");aggregateMap.set(month,{month,total:money(payload.total),sales:money(payload.sales),partial:false,source:"BeepStart agregado"});}
+    const operationalMap=new Map<string,any>();
+    for(const sale of operationalMonthlySales){const month=businessMonthKey(new Date(sale.createdAt));const row=operationalMap.get(month)||{month,total:0,sales:0,partial:false,source:"MB Óptica"};row.total+=money(sale.total);row.sales+=1;operationalMap.set(month,row);}
+    const historicalMonths=[...new Set<string>([...historicalMap.keys(),...aggregateMap.keys(),...operationalMap.keys()])].sort();
+    const historicalBillingRows=historicalMonths.map(month=>operationalMap.get(month)||aggregateMap.get(month)||historicalMap.get(month)).map((row:any)=>({...row,total:Math.round(money(row.total)*100)/100}));
+    const historicalBilling={months:historicalBillingRows,total:Math.round(historicalBillingRows.reduce((sum:number,r:any)=>sum+r.total,0)*100)/100,source:"BeepStart + MB Óptica"};
     return NextResponse.json({accounts,sales:salesWithPayments,methods,openCash:openCashWithMovements,historicalBilling,payroll:{settings,payrollRecords,recommendation:payrollRecommendation,taxRules:(settings as any).taxRules||DEFAULT_TAX_RULES},summary:{receivable,payable,writtenOff,received,todayReceived,dueToday:dueToday.length,cashBalance:cashIn-cashOut,monthSalesCount:monthlySalesAggregate._count._all,monthRevenue:money(monthlySalesAggregate._sum.total),ticket:monthlySalesAggregate._count._all?money(monthlySalesAggregate._sum.total)/monthlySalesAggregate._count._all:0}});
   }catch(error){return apiError(error,"Não foi possível carregar o centro financeiro.")}
 }
