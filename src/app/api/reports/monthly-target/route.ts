@@ -4,9 +4,11 @@ import {join} from "node:path";
 import {db} from "@/lib/db";
 import {requireRole} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
+import {businessMonthKey} from "@/lib/business-time";
+import {isInConfirmedSalesPeriod} from "@/lib/confirmed-sales-period";
 
 const n=(v:any)=>Number(v||0);
-const key=(value:any)=>{if(value===null||value===undefined||value==="")return null;const d=new Date(value);if(Number.isNaN(d.getTime()))return null;return d.getUTCFullYear()+"-"+String(d.getUTCMonth()+1).padStart(2,"0")};
+const key=(value:any)=>{if(value===null||value===undefined||value==="")return null;const d=new Date(value);if(Number.isNaN(d.getTime()))return null;return businessMonthKey(d)};
 const saleTotal=(p:any)=>{const values=p?.valoresIDs;const gross=values&&typeof values==="object"?Object.values(values as Record<string,unknown>).reduce<number>((sum,v)=>sum+n(v),0):n(p?.valor??p?.total);return Math.max(0,gross-n(p?.desconto))};
 
 export async function GET(){
@@ -19,7 +21,7 @@ export async function GET(){
    readFile(join(process.cwd(),"public","beepstart-historico-mensal.json"),"utf8").catch(()=>"{\"monthly\":[]}")
   ]);
   const operationalMap=new Map<string,any>();
-  for(const s of sales){const month=key(s.createdAt);if(!month)continue;const row=operationalMap.get(month)||{month,sales:0,total:0,partial:false};row.sales+=1;row.total+=n(s.total);operationalMap.set(month,row);}
+  for(const s of sales){if(!isInConfirmedSalesPeriod(s.createdAt))continue;const month=key(s.createdAt);if(!month)continue;const row=operationalMap.get(month)||{month,sales:0,total:0,partial:false};row.sales+=1;row.total+=n(s.total);operationalMap.set(month,row);}
   const legacyMap=new Map<string,any>();
   for(const row of legacyRows){const p=(row.payload||{}) as any;if(p.concluido===false)continue;const total=saleTotal(p);if(total<=0)continue;const month=key(n(p.data)?new Date(n(p.data)):null);if(!month)continue;const current=legacyMap.get(month)||{month,sales:0,total:0,partial:false};current.sales+=1;current.total+=total;legacyMap.set(month,current);}
   const manualMap=new Map<string,any>();
