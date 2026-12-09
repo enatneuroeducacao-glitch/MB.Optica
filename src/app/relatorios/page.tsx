@@ -92,7 +92,7 @@ export default function Relatorios(){
    const legacyMap=new Map<string,any>((legacySales?.monthly||[]).map((x:any)=>[String(x.month),{month:String(x.month),sales:n(x.sales),total:n(x.total),received:0,origin:"BeepStart legado",partial:false}]));
    const manualMap=new Map<string,any>((manualHistorical||[]).map((x:any)=>[String(x.month),{month:String(x.month),sales:n(x.sales),total:n(x.total),received:0,origin:"Manual",partial:false}]));
    const operationalMap=new Map<string,any>(operational.map((x:any)=>[x.month,x]));
-   const months=[...new Set<string>([...operationalMap.keys(),...historicalMap.keys(),...legacyMap.keys(),...manualMap.keys()])].sort();
+   const months=[...new Set<string>([...operationalMap.keys(),...historicalMap.keys(),...legacyMap.keys(),...manualMap.keys(),...(currentTarget?.month?[currentTarget.month]:[])])].sort();
    const monthly=months.map((month:string)=>{
      const op=operationalMap.get(month),manual=manualMap.get(month),aggregate=historicalMap.get(month),legacyRow=legacyMap.get(month);
      if(op&&(op.sales>0||op.total>0))return {...op,origin:"MB Óptica",partial:false};
