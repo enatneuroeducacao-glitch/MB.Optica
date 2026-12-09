@@ -55,6 +55,10 @@ export async function GET(){
     }
     const cashSessionPairs=cashSessions.map((session:any)=>({sessionId:session.id,organizationId:session.organizationId}));
     const reportCashMovements=cashSessionPairs.length?await db.cashMovement.findMany({where:{OR:cashSessionPairs},orderBy:{createdAt:"asc"}}):[];
+    // Check references against the database, not only the report's latest 1,000 sales.
+    const cashReferenceIds=Array.from(new Set<string>(reportCashMovements.map((movement:any)=>movement.referenceId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
+    const cashReferencedSales=cashReferenceIds.length?await db.sale.findMany({where:{id:{in:cashReferenceIds}},select:{id:true}}):[];
+    const cashReferencedSaleIds=new Set(cashReferencedSales.map((sale:any)=>sale.id));
     const cashSessionsWithMovements=cashSessions.map((session:any)=>({
       ...session,
       movements:reportCashMovements.filter((movement:any)=>movement.sessionId===session.id&&movement.organizationId===session.organizationId)
@@ -140,7 +144,7 @@ export async function GET(){
         push("ATENÇÃO","CAIXA","Fechamento da sessão de caixa diverge do saldo calculado em "+("R$ "+Math.abs(difference).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2}))+". Revise as movimentações e a justificativa do fechamento.","CashSession",session.id);
       }
       session.movements.forEach((movement:any)=>{
-        if(movement.referenceId&&/^Pagamento da venda\b/i.test(String(movement.description||""))&&!salesWithDetails.some((sale:any)=>sale.id===movement.referenceId)){
+        if(movement.referenceId&&/^Pagamento da venda\b/i.test(String(movement.description||""))&&!cashReferencedSaleIds.has(movement.referenceId)){
           push("CRÍTICO","CAIXA","Movimentação de caixa aponta para uma venda de origem inexistente: "+movement.description,"CashMovement",movement.id);
         }
       });
