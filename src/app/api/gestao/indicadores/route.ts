@@ -137,7 +137,7 @@ export async function GET(){
       0
     );
     const previousMargin=previousTotal-previousCost;
-    const previousDiscountTotal=validPreviousMonthSales.reduce((sum,sale)=>sum+num(sale.discount),0);
+    const previousDiscountTotal=previousMonthSales.reduce((sum,sale)=>sum+num(sale.discount),0);
     const previousMarginPercent=previousTotal>0?(previousMargin/previousTotal)*100:0;
     const marginVariationPoints=grossMarginPercent-previousMarginPercent;
     const marginVariationPercent=previousMarginPercent!==0?(marginVariationPoints/Math.abs(previousMarginPercent))*100:null;
