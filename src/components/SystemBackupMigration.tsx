@@ -239,8 +239,11 @@ export default function SystemBackupMigration() {
           <h3 style={{ marginTop: 0 }}>1. Gerar backup completo</h3>
           <p style={{ color: "var(--muted)", fontSize: 13 }}>Exporta todas as tabelas públicas do banco, incluindo cadastros, vendas, ordens, estoque, financeiro, usuários, permissões, configurações e históricos.</p>
           <label style={{ display: "block", fontSize: 12, fontWeight: 700, marginBottom: 6 }}>Senha de criptografia (mínimo 12 caracteres)</label>
-          <input type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Crie uma senha forte" style={{ width: "100%", marginBottom: 10 }} />
-          <button className="primary" disabled={busy || password.length < 12} onClick={downloadBackup}>{busy ? "Processando..." : "Gerar e baixar backup integral"}</button>
+          <input type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Crie uma senha forte" aria-describedby="backup-password-help" style={{ width: "100%", marginBottom: 4 }} />
+          <small id="backup-password-help" style={{ display: "block", color: password.length >= 12 ? "#087f73" : "var(--muted)", marginBottom: 10 }}>
+            {password.length}/12 caracteres mínimos {password.length >= 12 ? "· senha aceita" : "· complete a senha para habilitar o botão"}
+          </small>
+          <button className="primary" disabled={busy || password.length < 12} onClick={downloadBackup} title={password.length < 12 ? "A senha precisa ter pelo menos 12 caracteres." : undefined}>{busy ? "Processando..." : "Gerar e baixar backup integral"}</button>
         </div>
 
         <div style={{ border: "1px solid var(--line)", borderRadius: 12, padding: 16 }}>
