@@ -85,8 +85,8 @@ export async function GET(){
       account:accountById.has(settlement.accountId)?{type:accountById.get(settlement.accountId).type,description:accountById.get(settlement.accountId).description}:null
     }));
 
-    // Usa o mesmo corte operacional em todos os módulos para não misturar
-    // vendas históricas anteriores a 17/10/2026 com a integração atual.
+    // O corte de 17/10 vale somente para a competência de outubro/2026;
+    // os demais meses preservam integralmente o histórico operacional.
     const activeSales=salesWithDetails.filter((s:any)=>!s.canceled&&isInConfirmedSalesPeriod(s.createdAt));
     const octoberSales=activeSales.filter((sale:any)=>businessMonthKey(sale.createdAt)==="2026-10");
     const octoberPayments=octoberSales.flatMap((sale:any)=>sale.payments||[]).filter((payment:any)=>!payment.reversedAt);
