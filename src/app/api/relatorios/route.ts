@@ -3,6 +3,7 @@ import {db} from "@/lib/db";
 import {requireRoleAndPermission} from "@/lib/auth";
 import {apiError} from "@/lib/api-error";
 import {startOfBusinessDay,startOfBusinessMonth,businessMonthKey} from "@/lib/business-time";
+import {isInConfirmedSalesPeriod} from "@/lib/confirmed-sales-period";
 
 const n=(v:any)=>Number(v||0);
 
@@ -84,13 +85,17 @@ export async function GET(){
       account:accountById.has(settlement.accountId)?{type:accountById.get(settlement.accountId).type,description:accountById.get(settlement.accountId).description}:null
     }));
 
-    // Outubro/2026: o período integrado confirmado pelo responsável começa em 17/10.
-    // Preserva os registros anteriores no banco, mas não os mistura ao faturamento desta integração.
-    const isInConfirmedOctoberPeriod=(sale:any)=>{
-      const date=new Date(sale.createdAt);
-      return startOfBusinessDay(date).getTime()>=Date.UTC(2026,9,17,3);
+    // Usa o mesmo corte operacional em todos os módulos para não misturar
+    // vendas históricas anteriores a 17/10/2026 com a integração atual.
+    const activeSales=salesWithDetails.filter((s:any)=>!s.canceled&&isInConfirmedSalesPeriod(s.createdAt));
+    const octoberSales=activeSales.filter((sale:any)=>businessMonthKey(sale.createdAt)==="2026-10");
+    const octoberPayments=octoberSales.flatMap((sale:any)=>sale.payments||[]).filter((payment:any)=>!payment.reversedAt);
+    const octoberReconciliation={
+      sales:octoberSales.length,
+      salesRevenue:Math.round(octoberSales.reduce((sum:number,sale:any)=>sum+n(sale.total),0)*100)/100,
+      receivedInOctober:Math.round(octoberPayments.filter((payment:any)=>businessMonthKey(payment.paidAt)==="2026-10").reduce((sum:number,payment:any)=>sum+n(payment.amount),0)*100)/100,
+      receivedInNovember:Math.round(octoberPayments.filter((payment:any)=>businessMonthKey(payment.paidAt)==="2026-11").reduce((sum:number,payment:any)=>sum+n(payment.amount),0)*100)/100
     };
-    const activeSales=salesWithDetails.filter((s:any)=>!s.canceled&&isInConfirmedOctoberPeriod(s));
     const saleTotal=activeSales.reduce((a:number,s:any)=>a+n(s.total),0);
     const saleCost=activeSales.reduce((a:number,s:any)=>a+s.items.reduce((x:number,i:any)=>x+n(i.unitCost)*n(i.quantity),0),0);
     const paid=settlementsWithAccount.filter((x:any)=>x.account?.type==="RECEBER").reduce((a:number,x:any)=>a+n(x.amount),0);
@@ -185,6 +190,7 @@ export async function GET(){
       generatedAt:new Date().toISOString(),
       summary:{customers:customers.length,activeCustomers:customers.filter((c:any)=>c.active).length,products:products.length,lowStock:lowStock.length,zeroStock:zeroStock.length,sales:activeSales.length,saleTotal,saleCost,grossMargin:saleTotal-saleCost,orders:orders.length,quotes:quotes.length,receivable,payable,received:paid,payablePaid,cashBalance,openCash:cashSessionsOpen.length,fiscalPending:fiscalDocuments.filter((f:any)=>f.status==="PENDENTE").length,fiscalRejected:fiscalDocuments.filter((f:any)=>f.status==="REJEITADO").length,auditEvents:recentAudit.length,inconsistencies:inconsistencies.length},
       sales:{monthly,paymentMethods:Object.entries(paymentMap).map(([name,value])=>({name,value})),bySeller:Object.entries(sellerMap).map(([name,total])=>({name,total})),topItems},
+      octoberReconciliation,
       stock:{items:stock,lowStock,zeroStock,recentMovements:stockMovements.slice(0,100)},
       orders:{byStatus:orderStatus,recent:orders.slice(0,100).map((o:any)=>({number:o.number,status:o.status,customer:o.customer?.name||"Cliente não identificado",seller:o.seller?.name||"",laboratory:o.laboratory||"",dueDate:o.dueDate,createdAt:o.createdAt}))},
       finance:{accounts:accounts.slice(0,300),settlements:settlementsWithAccount.slice(0,300),cashSessions:cashSessionsWithMovements.slice(0,90),timeTracking:{enabled:storeSettings?.timeTrackingEnabled??true,shiftStartTime:storeSettings?.shiftStartTime||"09:00",shiftEndTime:storeSettings?.shiftEndTime||"18:00",timezone:storeSettings?.timezone||"America/Sao_Paulo"}},
