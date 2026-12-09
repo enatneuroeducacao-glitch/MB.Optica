@@ -24,9 +24,10 @@ export async function GET(){
     const today=startOfBusinessDay(now);
     const tomorrow=new Date(today.getTime()+24*60*60*1000);
     const monthStart=startOfBusinessMonth(now);
+    const nextMonthStart=new Date(Date.UTC(monthStart.getUTCFullYear(),monthStart.getUTCMonth()+1,1,3));
     const previousMonthStart=startOfPreviousBusinessMonth(now);
     const operationalStart=new Date(Date.UTC(2026,9,17,3));
-    const effectiveMonthStart=monthStart<operationalStart&&tomorrow>operationalStart?operationalStart:monthStart;
+    const effectiveMonthStart=monthStart<operationalStart&&nextMonthStart>operationalStart?operationalStart:monthStart;
     const effectivePreviousMonthStart=previousMonthStart<operationalStart&&monthStart>operationalStart?operationalStart:previousMonthStart;
 
     const [
