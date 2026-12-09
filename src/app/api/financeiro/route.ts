@@ -82,11 +82,11 @@ export async function GET(){
     const tomorrowStart=new Date(todayStart.getTime()+24*60*60*1000);
     const [accounts,sales,monthlySalesAggregate,todayPayments,allReceivedPayments,openCash,methods,payrollSettings,fiscalConfig,payrollRecords,legacySales,legacyAggregates]=await Promise.all([
       db.account.findMany({orderBy:{dueDate:"asc"},take:200,include:{customer:{select:{id:true,name:true}},supplier:{select:{id:true,name:true}},sale:{select:{number:true}},settlements:{orderBy:{paidAt:"desc"},include:{paymentMethod:{select:{name:true}}}}}}),
-      db.sale.findMany({where:{canceled:false},orderBy:{createdAt:"desc"},take:100,include:{customer:{select:{name:true}}}}),
+      db.sale.findMany({where:{canceled:false},orderBy:{createdAt:"desc"},take:100}),
       db.sale.aggregate({where:{canceled:false,createdAt:{gte:monthStart,lt:nextMonthStart}},_count:{_all:true},_sum:{total:true}}),
       db.payment.aggregate({where:{reversedAt:null,paidAt:{gte:todayStart,lt:tomorrowStart},sale:{is:{canceled:false}}},_sum:{amount:true}}),
       db.payment.aggregate({where:{reversedAt:null,sale:{is:{canceled:false}}},_sum:{amount:true}}),
-      db.cashSession.findFirst({where:{closedAt:null},orderBy:{openedAt:"desc"},include:{movements:{orderBy:{createdAt:"desc"},take:100}}}),
+      db.cashSession.findFirst({where:{closedAt:null},orderBy:{openedAt:"desc"}}),
       db.paymentMethod.findMany({where:{active:true},orderBy:{name:"asc"}}),
       db.payrollSettings.findFirst({orderBy:{updatedAt:"desc"}}),
       db.fiscalConfig.findFirst({where:{active:true},orderBy:{updatedAt:"desc"}}),
@@ -134,13 +134,20 @@ export async function GET(){
     // During the additive tenant rollout organizationId is nullable on legacy rows.
     // Avoid Prisma nested relation joins on nullable composite tenant keys (NULL = NULL is not true).
     const saleIds=sales.map((sale:any)=>sale.id);
-    const salePayments=saleIds.length?await db.payment.findMany({where:{saleId:{in:saleIds}},orderBy:{paidAt:"asc"}}):[];
+    const customerIds=[...new Set(sales.map((sale:any)=>sale.customerId).filter(Boolean))];
+    const [salePayments,saleCustomers,openCashMovements]=await Promise.all([
+      saleIds.length?db.payment.findMany({where:{saleId:{in:saleIds}},orderBy:{paidAt:"asc"}}):Promise.resolve([]),
+      customerIds.length?db.customer.findMany({where:{id:{in:customerIds}},select:{id:true,name:true}}):Promise.resolve([]),
+      openCash?db.cashMovement.findMany({where:{sessionId:openCash.id,organizationId:openCash.organizationId},orderBy:{createdAt:"desc"},take:100}):Promise.resolve([])
+    ]);
     const methodIds=[...new Set(salePayments.map((payment:any)=>payment.methodId).filter(Boolean))];
     const paymentMethods=methodIds.length?await db.paymentMethod.findMany({where:{id:{in:methodIds}},select:{id:true,name:true}}):[];
     const methodNames=new Map(paymentMethods.map((method:any)=>[method.id,method.name]));
+    const customerNames=new Map(saleCustomers.map((customer:any)=>[customer.id,customer.name]));
+    const openCashWithMovements=openCash?{...openCash,movements:openCashMovements}:null;
     const paymentsBySale=new Map<string,any[]>();
     for(const payment of salePayments){const list=paymentsBySale.get(payment.saleId)||[];list.push({...payment,method:{name:methodNames.get(payment.methodId)||""}});paymentsBySale.set(payment.saleId,list);}
-    const salesWithPayments=sales.map((sale:any)=>({...sale,payments:paymentsBySale.get(sale.id)||[]}));
+    const salesWithPayments=sales.map((sale:any)=>({...sale,customer:sale.customerId?{name:customerNames.get(sale.customerId)||""}:null,payments:paymentsBySale.get(sale.id)||[]}));
     const closedMonths:number[]=[];
     for(let i=1;i<=6;i++){const d=new Date(Date.UTC(localYear,localMonth-1-i,1));const key=businessMonthKey(d);closedMonths.push(monthlyMap.get(key)?.revenue||0)}
     const average6=closedMonths.reduce((a,b)=>a+b,0)/6;
@@ -166,7 +173,7 @@ export async function GET(){
     const dueToday=accounts.filter(a=>a.dueDate<=today&&a.status!=="PAGO"&&a.status!=="CANCELADO"&&!a.writtenOffAt);
     const todaySaleIds=new Set(sales.filter((s:any)=>s.createdAt>=today).map((s:any)=>s.id));
     const todayReceived=salePayments.filter((p:any)=>todaySaleIds.has(p.saleId)&&!p.reversedAt).reduce((a:number,p:any)=>a+money(p.amount),0);
-    const cashMovements=openCash?.movements||[];
+    const cashMovements=openCashWithMovements?.movements||[];
     const cashIn=money(openCash?.openingCash)+cashMovements.filter(m=>["ENTRADA","REFORCO"].includes(m.kind)).reduce((a,m)=>a+money(m.amount),0);
     const cashOut=cashMovements.filter(m=>["SAIDA","SANGRIA"].includes(m.kind)).reduce((a,m)=>a+money(m.amount),0);
     const historicalBillingRows=legacyAggregates.map((r:any)=>{
@@ -174,7 +181,7 @@ export async function GET(){
       return {month:String(p.month||r.legacyId||""),total:Math.round(Number(p.total||0)*100)/100};
     }).filter((r:any)=>/^\d{4}-(0[1-9]|1[0-2])$/.test(r.month)).sort((a:any,b:any)=>a.month.localeCompare(b.month));
     const historicalBilling={months:historicalBillingRows,total:Math.round(historicalBillingRows.reduce((sum:number,r:any)=>sum+r.total,0)*100)/100,source:"BEEPSTART_AGREGADO"};
-    return NextResponse.json({accounts,sales:salesWithPayments,methods,openCash,historicalBilling,payroll:{settings,payrollRecords,recommendation:payrollRecommendation,taxRules:(settings as any).taxRules||DEFAULT_TAX_RULES},summary:{receivable,payable,writtenOff,received,todayReceived,dueToday:dueToday.length,cashBalance:cashIn-cashOut,monthSalesCount:monthlySalesAggregate._count._all,monthRevenue:money(monthlySalesAggregate._sum.total),ticket:monthlySalesAggregate._count._all?money(monthlySalesAggregate._sum.total)/monthlySalesAggregate._count._all:0}});
+    return NextResponse.json({accounts,sales:salesWithPayments,methods,openCash:openCashWithMovements,historicalBilling,payroll:{settings,payrollRecords,recommendation:payrollRecommendation,taxRules:(settings as any).taxRules||DEFAULT_TAX_RULES},summary:{receivable,payable,writtenOff,received,todayReceived,dueToday:dueToday.length,cashBalance:cashIn-cashOut,monthSalesCount:monthlySalesAggregate._count._all,monthRevenue:money(monthlySalesAggregate._sum.total),ticket:monthlySalesAggregate._count._all?money(monthlySalesAggregate._sum.total)/monthlySalesAggregate._count._all:0}});
   }catch(error){return apiError(error,"Não foi possível carregar o centro financeiro.")}
 }
 
