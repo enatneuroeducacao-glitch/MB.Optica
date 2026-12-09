@@ -185,7 +185,7 @@ export async function GET(){
     const historicalPayload=JSON.parse(historicalText);
     const historicalMap=new Map<string,any>((historicalPayload?.monthly||[]).map((row:any)=>[String(row.month),{month:String(row.month),total:money(row.total),sales:money(row.sales),partial:Boolean(row.partial),source:"BeepStart backup"}]));
     const aggregateMap=new Map<string,any>();
-    for(const record of legacyAggregates){const payload=record.payload||{};const month=String(payload.month||record.legacyId||"");aggregateMap.set(month,{month,total:money(payload.total),sales:money(payload.sales),partial:false,source:"BeepStart agregado"});}
+    for(const record of legacyAggregates){const payload=(record.payload||{}) as Record<string,unknown>;const month=String(payload.month||"");if(!/^\\d{4}-(0[1-9]|1[0-2])$/.test(month))continue;aggregateMap.set(month,{month,total:money(payload.total),sales:money(payload.sales),partial:false,source:"BeepStart agregado"});}
     const operationalMap=new Map<string,any>();
     for(const sale of operationalMonthlySales){const month=businessMonthKey(new Date(sale.createdAt));const row=operationalMap.get(month)||{month,total:0,sales:0,partial:false,source:"MB Óptica"};row.total+=money(sale.total);row.sales+=1;operationalMap.set(month,row);}
     const historicalMonths=[...new Set<string>([...historicalMap.keys(),...aggregateMap.keys(),...operationalMap.keys()])].sort();
