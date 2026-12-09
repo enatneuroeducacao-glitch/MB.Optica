@@ -24,7 +24,11 @@ export async function GET(){
     const today=startOfBusinessDay(now);
     const tomorrow=new Date(today.getTime()+24*60*60*1000);
     const monthStart=startOfBusinessMonth(now);
+    const nextMonthStart=new Date(Date.UTC(monthStart.getUTCFullYear(),monthStart.getUTCMonth()+1,1,3));
     const previousMonthStart=startOfPreviousBusinessMonth(now);
+    const operationalStart=new Date(Date.UTC(2026,9,17,3));
+    const effectiveMonthStart=monthStart<operationalStart&&nextMonthStart>operationalStart?operationalStart:monthStart;
+    const effectivePreviousMonthStart=previousMonthStart<operationalStart&&monthStart>operationalStart?operationalStart:previousMonthStart;
 
     const [
       sales,
@@ -39,7 +43,7 @@ export async function GET(){
       unlinkedStockMovements
     ]=await Promise.all([
       db.sale.findMany({
-        where:{canceled:false,createdAt:{gte:monthStart,lt:tomorrow}},
+        where:{canceled:false,createdAt:{gte:effectiveMonthStart,lt:tomorrow}},
         select:{
           id:true,
           total:true,
@@ -51,7 +55,7 @@ export async function GET(){
         }
       }),
       db.sale.findMany({
-        where:{canceled:false,createdAt:{gte:previousMonthStart,lt:monthStart}},
+        where:{canceled:false,createdAt:{gte:effectivePreviousMonthStart,lt:monthStart}},
         select:{
           createdAt:true,
           total:true,
@@ -124,13 +128,9 @@ export async function GET(){
     const grossSalesBeforeDiscount=sales.reduce((sum,sale)=>sum+(sale.items||[]).reduce((lineSum,item)=>lineSum+num(item.total),0)+num(sale.surcharge),0);
     const discountPercent=grossSalesBeforeDiscount>0?(discountTotal/grossSalesBeforeDiscount)*100:0;
 
-    // Em outubro/2026, considerar somente o intervalo integrado e validado: 17 a 31/10.
-    const validPreviousMonthSales=previousMonthSales.filter(sale=>{
-      const date=new Date(sale.createdAt);
-      return !(date.getUTCFullYear()===2026&&date.getUTCMonth()===9&&date.getUTCDate()<17);
-    });
-    const previousTotal=validPreviousMonthSales.reduce((sum,sale)=>sum+num(sale.total),0);
-    const previousCost=validPreviousMonthSales.reduce(
+    // O intervalo anterior já respeita o início operacional confirmado em 17/10/2026.
+    const previousTotal=previousMonthSales.reduce((sum,sale)=>sum+num(sale.total),0);
+    const previousCost=previousMonthSales.reduce(
       (sum,sale)=>sum+(sale.items||[]).reduce(
         (lineSum,item)=>lineSum+num(item.unitCost)*num(item.quantity),
         0
@@ -138,7 +138,7 @@ export async function GET(){
       0
     );
     const previousMargin=previousTotal-previousCost;
-    const previousDiscountTotal=validPreviousMonthSales.reduce((sum,sale)=>sum+num(sale.discount),0);
+    const previousDiscountTotal=previousMonthSales.reduce((sum,sale)=>sum+num(sale.discount),0);
     const previousMarginPercent=previousTotal>0?(previousMargin/previousTotal)*100:0;
     const marginVariationPoints=grossMarginPercent-previousMarginPercent;
     const marginVariationPercent=previousMarginPercent!==0?(marginVariationPoints/Math.abs(previousMarginPercent))*100:null;
@@ -695,9 +695,9 @@ export async function GET(){
       ok:true,
       generatedAt:now.toISOString(),
       period:{
-        currentMonthStart:monthStart.toISOString(),
+        currentMonthStart:effectiveMonthStart.toISOString(),
         currentMonthEnd:tomorrow.toISOString(),
-        previousMonthStart:previousMonthStart.toISOString()
+        previousMonthStart:effectivePreviousMonthStart.toISOString()
       },
       faturamento:{
         total:money(saleTotal),

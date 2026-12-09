@@ -7,7 +7,7 @@ const money=(v:any)=>n(v).toLocaleString("pt-BR",{style:"currency",currency:"BRL
 const tabs=["VISÃO","SAÚDE DO FATURAMENTO","FATURAMENTO","MARGEM","CONTAS","INADIMPLÊNCIA","FORNECEDORES","VENDAS","ESTOQUE","INTELIGÊNCIA GERENCIAL","RELATÓRIO CONSOLIDADO","PEDIDOS","FINANCEIRO","CLIENTES","ORÇAMENTOS","PRESCRIÇÕES","AGENDA","FISCAL","AUDITORIA","FOLHA-PONTO","INCONSISTÊNCIAS"];
 const Card=({t,v,d}:{t:string;v:any;d?:string})=><div className="report-card"><span>{t}</span><strong>{v}</strong>{d&&<small>{d}</small>}</div>;
 export default function Relatorios(){
- const[d,setD]=useState<any>(null);const[reportError,setReportError]=useState("");const[reportRequestId,setReportRequestId]=useState("");const[reportLoading,setReportLoading]=useState(false);const[legacy,setLegacy]=useState<any>(null);const[legacySales,setLegacySales]=useState<any>(null);const[historicalBilling,setHistoricalBilling]=useState<any>(null);const[manualHistorical,setManualHistorical]=useState<any[]>([]);const[management,setManagement]=useState<any>(null);const[tab,setTab]=useState("VISÃO");const[q,setQ]=useState("");const[showManualHistorical,setShowManualHistorical]=useState(false);const[manualForm,setManualForm]=useState({month:"",sales:"",total:"",notes:""});const[manualSaving,setManualSaving]=useState(false);const[manualError,setManualError]=useState("");const[timeFrom,setTimeFrom]=useState("");const[timeTo,setTimeTo]=useState("");const[selectedYear,setSelectedYear]=useState("all");const[selectedMonth,setSelectedMonth]=useState("all");
+ const[d,setD]=useState<any>(null);const[reportError,setReportError]=useState("");const[reportRequestId,setReportRequestId]=useState("");const[reportLoading,setReportLoading]=useState(false);const[legacy,setLegacy]=useState<any>(null);const[legacySales,setLegacySales]=useState<any>(null);const[historicalBilling,setHistoricalBilling]=useState<any>(null);const[manualHistorical,setManualHistorical]=useState<any[]>([]);const[management,setManagement]=useState<any>(null);const[currentTarget,setCurrentTarget]=useState<any>(null);const[tab,setTab]=useState("VISÃO");const[q,setQ]=useState("");const[showManualHistorical,setShowManualHistorical]=useState(false);const[manualForm,setManualForm]=useState({month:"",sales:"",total:"",notes:""});const[manualSaving,setManualSaving]=useState(false);const[manualError,setManualError]=useState("");const[timeFrom,setTimeFrom]=useState("");const[timeTo,setTimeTo]=useState("");const[selectedYear,setSelectedYear]=useState("all");const[selectedMonth,setSelectedMonth]=useState("all");
  useEffect(()=>{if(!manualError)return;const text=manualError.trim();const kind=/(não foi possível|falha|erro|inválid|obrigatório|máximo|ultrapassar|bloqueou|não encontrado)/i.test(text)?"error":"info";window.dispatchEvent(new CustomEvent("mb:notice",{detail:{title:kind==="error"?"Atenção — Relatórios":"Informação — Relatórios",detail:text,kind,actionHref:kind==="error"?"/relatorios":undefined,actionLabel:kind==="error"?"Abrir relatórios em nova aba":undefined,code:kind==="error"?"RELAT_RIOS_ERROR":undefined}}));setManualError("");},[manualError]);
 
  useEffect(()=>{const params=new URLSearchParams(window.location.search);const requested=params.get("aba");if(requested==="INCONSISTENCIAS"||requested==="INCONSISTÊNCIAS")setTab("INCONSISTÊNCIAS")},[]);
@@ -28,6 +28,7 @@ export default function Relatorios(){
  };
  useEffect(()=>{void loadReports()},[]);
  useEffect(()=>{fetch("/api/gestao/indicadores",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(setManagement).catch(()=>{})},[]);
+ useEffect(()=>{fetch("/api/reports/monthly-target",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(x=>{if(x?.ok)setCurrentTarget(x)}).catch(()=>{})},[]);
  if(!d&&reportError)return <section className="page"><div className="panel" role="alert"><div className="panel-heading"><div><span className="eyebrow">GESTÃO INTELIGENTE</span><h2>Não foi possível carregar os relatórios</h2><p>{reportError}</p>{reportRequestId&&<small>Referência técnica: {reportRequestId}</small>}</div></div><button className="primary" onClick={()=>void loadReports()} disabled={reportLoading}>{reportLoading?"Tentando novamente...":"Tentar novamente"}</button></div></section>;
  if(!d)return <section className="page"><div className="panel"><div className="panel-heading"><div><h2>Gerando relatórios...</h2><p>Consolidando todos os módulos.</p></div></div></div></section>;
  const s=d.summary,inc=d.inconsistencies||[];
@@ -91,10 +92,9 @@ export default function Relatorios(){
    const legacyMap=new Map<string,any>((legacySales?.monthly||[]).map((x:any)=>[String(x.month),{month:String(x.month),sales:n(x.sales),total:n(x.total),received:0,origin:"BeepStart legado",partial:false}]));
    const manualMap=new Map<string,any>((manualHistorical||[]).map((x:any)=>[String(x.month),{month:String(x.month),sales:n(x.sales),total:n(x.total),received:0,origin:"Manual",partial:false}]));
    const operationalMap=new Map<string,any>(operational.map((x:any)=>[x.month,x]));
-   const months=[...new Set<string>([...operationalMap.keys(),...historicalMap.keys(),...legacyMap.keys(),...manualMap.keys()])].sort();
+   const months=[...new Set<string>([...operationalMap.keys(),...historicalMap.keys(),...legacyMap.keys(),...manualMap.keys(),...(currentTarget?.month?[currentTarget.month]:[])])].sort();
    const monthly=months.map((month:string)=>{
      const op=operationalMap.get(month),manual=manualMap.get(month),aggregate=historicalMap.get(month),legacyRow=legacyMap.get(month);
-     if(month==="2026-10"&&op&&(op.sales>0||op.total>0))return {...op,total:13143,origin:"MB Óptica · conciliação confirmada",partial:false};
      if(op&&(op.sales>0||op.total>0))return {...op,origin:"MB Óptica",partial:false};
      if(manual)return manual;
      if(aggregate)return aggregate;
@@ -107,7 +107,8 @@ export default function Relatorios(){
      return previous.reduce((sum:number,x:any)=>sum+n(x.total),0)/previous.length*1.10;
    };
    const enriched=monthly.map((x:any,i:number)=>{
-     const target=targetFor(i);
+     const calculatedTarget=targetFor(i);
+     const target=i===monthly.length-1&&currentTarget?.month===x.month&&currentTarget?.target!==null&&currentTarget?.target!==undefined?n(currentTarget.target):calculatedTarget;
      const ticket=x.sales>0?x.total/x.sales:0;
      const variance=target===null?0:x.total-target;
      const achievement=target&&target>0?x.total/target*100:null;
@@ -132,7 +133,7 @@ export default function Relatorios(){
     <div className="panel full" style={{marginTop:16}}>
      <div className="panel-heading"><div><span className="eyebrow">VISÃO GERENCIAL</span><h2>Evolução mensal</h2><p>Histórico integrado do BeepStart, lançamentos manuais e vendas atuais. O ticket médio é calculado pelo faturamento dividido pelo número de vendas.</p></div></div>
      <div className="report-kpis compact">
-      <Card t="Meta atingida" v={reached} d="meses dentro ou acima da meta"/><Card t="Meses pendentes" v={pending} d="abaixo da meta sugerida"/><Card t="Ticket médio atual" v={current?money(current.ticket):money(0)} d={current?.month||"sem mês"}/><Card t="Meta do mês atual" v={current?.target===null?"sem base":money(current.target)} d="média dos 3 últimos meses válidos + 10%"/>
+      <Card t="Meta atingida" v={reached} d="meses dentro ou acima da meta"/><Card t="Meses pendentes" v={pending} d="abaixo da meta sugerida"/><Card t="Ticket médio atual" v={current?money(current.ticket):money(0)} d={current?.month||"sem mês"}/><Card t="Meta do mês atual" v={current?.target===null?"sem base":money(current.target)} d={currentTarget?.targetSource==="CONFIGURADA"?"valor definido nas configurações":"média dos até 3 meses válidos + 10%"}/>
      </div>
      <div className="settings-form" style={{marginTop:14,marginBottom:10,alignItems:"end"}}>
       <label>Ano<select value={selectedYear} onChange={e=>{setSelectedYear(e.target.value);setSelectedMonth("all")}}><option value="all">Todos os anos</option>{availableYears.map((year:string)=><option key={year} value={year}>{year}</option>)}</select></label>
@@ -146,11 +147,11 @@ export default function Relatorios(){
        <strong>{x.month}{x.partial&&<><br/><small>Período parcial</small></>}</strong><span>{x.sales}</span><strong>{money(x.total)}</strong><span>{x.sales>0?money(x.ticket):"—"}</span><span>{x.target===null?"—":money(x.target)}</span><span><b>{x.status}</b>{x.target!==null&&x.variance>=-0.009?<><br/><small>Ultrapassou {money(Math.max(0,x.variance))}</small></>:x.target!==null?<><br/><small>Faltam {money(Math.abs(x.variance))}</small></>:<><br/><small>Sem histórico anterior para meta</small></>}</span>
       </div>)}
      </div>
-     <p style={{marginTop:10,fontSize:12,color:"var(--muted)"}}>Regra da meta sugerida: média dos até 3 meses anteriores com faturamento positivo, acrescida de 10%. A meta é um indicador gerencial adaptativo, não altera vendas, financeiro ou dados históricos.</p>
-     <p style={{marginTop:8,fontSize:12,color:"var(--muted)"}}>Conciliação de outubro/2026: valor confirmado no backup de outubro R$ 13.143,00. Os R$ 700,00 recebidos em novembro pertencem ao fluxo de caixa de novembro e não devem ser somados novamente a outubro. A exibição conciliada não altera os lançamentos originais.</p>
+     <p style={{marginTop:10,fontSize:12,color:"var(--muted)"}}>{currentTarget?.targetSource==="CONFIGURADA"?"A meta do mês atual foi definida nas configurações da loja.":"Regra da meta adaptativa: média dos até 3 meses anteriores com faturamento positivo, excluindo períodos parciais, acrescida de 10%."} A meta é um indicador gerencial e não altera vendas ou dados históricos.</p>
+     <p style={{marginTop:8,fontSize:12,color:"var(--muted)"}}>O faturamento é apurado pela data da venda (competência). Os recebimentos são apurados pela data efetiva do pagamento e permanecem vinculados à venda original, mesmo quando liquidados em outro mês.</p>
     </div>
     <div className="report-grid-2" style={{marginTop:16}}>
-     <div className="panel"><div className="panel-heading"><div><h2>Leitura da meta</h2><p>O sistema mostra exatamente quanto foi alcançado ou ficou pendente.</p></div></div><div className="report-metrics"><div><b>{current?.target===null?"—":money(current?.total)}</b><span>faturamento atual</span></div><div><b>{current?.target===null?"—":money(current?.target)}</b><span>meta sugerida</span></div><div><b>{current?.target===null?"—":money(Math.abs(current?.variance||0))}</b><span>{current?.variance>=0?"acima da meta":"pendente"}</span></div></div></div>
+     <div className="panel"><div className="panel-heading"><div><h2>Leitura da meta</h2><p>O sistema mostra exatamente quanto foi alcançado ou ficou pendente.</p></div></div><div className="report-metrics"><div><b>{current?.target===null?"—":money(current?.total)}</b><span>faturamento atual</span></div><div><b>{current?.target===null?"—":money(current?.target)}</b><span>meta atual</span></div><div><b>{current?.target===null?"—":money(Math.abs(current?.variance||0))}</b><span>{current?.variance>=0?"acima da meta":"pendente"}</span></div></div></div>
      <div className="panel"><div className="panel-heading"><div><h2>Origem dos dados</h2><p>Preservação da separação entre histórico e operação.</p></div></div><p style={{lineHeight:1.7,fontSize:13}}>Os meses anteriores são preenchidos primeiro com lançamentos manuais quando existentes, depois com o histórico BeepStart. O mês atual permanece baseado nas vendas operacionais do MB Óptica. Assim, o histórico não modifica as vendas atuais.</p></div>
     </div>
    </>;
@@ -191,8 +192,8 @@ export default function Relatorios(){
    const historicalMap=new Map<string,any>(historicalRows.map((x:any)=>[x.month,x]));
    const manualMap=new Map<string,any>((manualHistorical||[]).map((x:any)=>[String(x.month),{month:String(x.month),sales:n(x.sales),total:n(x.total),received:0,partial:false,origin:"Manual"}]));
    const operationalMap=new Map<string,any>(operational.map((x:any)=>[x.month,x]));
-   const months=[...new Set<string>([...operationalMap.keys(),...historicalMap.keys(),...manualMap.keys()])].sort();
-   const monthly=months.map((month:string)=>{const op=operationalMap.get(month),manual=manualMap.get(month),historic=historicalMap.get(month);if(month==="2026-10"&&op&&(op.sales>0||op.total>0))return {...op,total:13143,origin:"MB Óptica · conciliação confirmada",partial:false};if(op&&(op.sales>0||op.total>0))return {...op,partial:false};if(manual)return manual;if(historic)return historic;return {month,sales:0,total:0,received:0,partial:false,origin:"—"};});
+   const months=[...new Set<string>([...operationalMap.keys(),...historicalMap.keys(),...manualMap.keys(),...(currentTarget?.month?[currentTarget.month]:[])])].sort();
+   const monthly=months.map((month:string)=>{const op=operationalMap.get(month),manual=manualMap.get(month),historic=historicalMap.get(month);if(op&&(op.sales>0||op.total>0))return {...op,partial:false};if(manual)return manual;if(historic)return historic;return {month,sales:0,total:0,received:0,partial:false,origin:"—"};});
    const current=monthly[monthly.length-1]||{month:"—",sales:0,total:0,received:0,partial:false};
    const previous=monthly.filter((x:any)=>x.month<current.month&&n(x.total)>0).slice(-1)[0]||{month:"—",sales:0,total:0,received:0};
    const variation=previous.total>0?((current.total-previous.total)/previous.total)*100:null;
