@@ -82,10 +82,12 @@ export async function GET(){
     const nextMonthStart=new Date(Date.UTC(localYear,localMonth,1,3));
     const todayStart=new Date(Date.UTC(localYear,localMonth-1,localDay,3));
     const tomorrowStart=new Date(todayStart.getTime()+24*60*60*1000);
+    const operationalStart=new Date(Date.UTC(2026,9,17,3));
+    const effectiveMonthStart=monthStart<operationalStart&&nextMonthStart>operationalStart?operationalStart:monthStart;
     const [accounts,sales,monthlySalesAggregate,todayPayments,allReceivedPayments,openCash,methods,payrollSettings,fiscalConfig,payrollRecords,legacySales,legacyAggregates,operationalMonthlySales,historicalText]=await Promise.all([
       db.account.findMany({orderBy:{dueDate:"asc"},take:200,include:{customer:{select:{id:true,name:true}},supplier:{select:{id:true,name:true}},sale:{select:{number:true}},settlements:{orderBy:{paidAt:"desc"},include:{paymentMethod:{select:{name:true}}}}}}),
       db.sale.findMany({where:{canceled:false},orderBy:{createdAt:"desc"},take:100}),
-      db.sale.aggregate({where:{canceled:false,createdAt:{gte:monthStart,lt:nextMonthStart}},_count:{_all:true},_sum:{total:true}}),
+      db.sale.aggregate({where:{canceled:false,createdAt:{gte:effectiveMonthStart,lt:nextMonthStart}},_count:{_all:true},_sum:{total:true}}),
       db.payment.aggregate({where:{reversedAt:null,paidAt:{gte:todayStart,lt:tomorrowStart},sale:{is:{canceled:false}}},_sum:{amount:true}}),
       db.payment.aggregate({where:{reversedAt:null,sale:{is:{canceled:false}}},_sum:{amount:true}}),
       db.cashSession.findFirst({where:{closedAt:null},orderBy:{openedAt:"desc"}}),
