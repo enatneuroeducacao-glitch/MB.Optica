@@ -100,6 +100,7 @@ export default function SystemBackupMigration() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [result, setResult] = useState<any>(null);
+  const [downloadInfo, setDownloadInfo] = useState<{ fileName: string; size: number; createdAt: string } | null>(null);
 
   async function downloadBackup() {
     if (password.length < 12) {
@@ -107,29 +108,48 @@ export default function SystemBackupMigration() {
       return;
     }
     setBusy(true);
-    setMessage("");
+    setMessage("Consultando o banco e preparando o backup criptografado...");
     setResult(null);
+    setDownloadInfo(null);
+    let objectUrl: string | null = null;
     try {
-      const response = await fetch("/api/migration/system-backup", { cache: "no-store" });
-      const backup = await response.json();
-      if (!response.ok) throw new Error(backup.error || "Não foi possível gerar o backup.");
-      if (backup.format !== BACKUP_FORMAT || !Array.isArray(backup.tableOrder)) {
-        throw new Error("O servidor retornou um pacote de backup incompatível.");
+      if (!window.isSecureContext || !crypto.subtle) {
+        throw new Error("A criptografia segura não está disponível neste navegador. Abra o MB Gestão pelo endereço HTTPS e tente novamente.");
       }
+      const response = await fetch("/api/migration/system-backup", { cache: "no-store" });
+      const backup = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new Error(backup?.error || `Falha do servidor ao gerar o backup (HTTP ${response.status}).`);
+      }
+      if (!backup || backup.format !== BACKUP_FORMAT || !Array.isArray(backup.tableOrder) || !backup.counts) {
+        throw new Error("O servidor não retornou um pacote de backup válido. Nenhum arquivo foi baixado.");
+      }
+      setMessage("Banco consultado. Criptografando os dados...");
       const envelope = await encryptBackup(JSON.stringify(backup), password);
       const blob = new Blob([JSON.stringify(envelope)], { type: "application/vnd.mbgestao.backup+json" });
-      const url = URL.createObjectURL(blob);
+      if (!blob.size) throw new Error("O arquivo de backup ficou vazio. O download foi cancelado.");
+      objectUrl = URL.createObjectURL(blob);
+      const fileName = `mb-gestao-backup-integral-${new Date().toISOString().replace(/[:.]/g, "-")}.mbbackup`;
       const link = document.createElement("a");
-      link.href = url;
-      link.download = `mb-gestao-backup-integral-${new Date().toISOString().replace(/[:.]/g, "-")}.mbbackup`;
+      link.href = objectUrl;
+      link.download = fileName;
+      link.style.display = "none";
       document.body.appendChild(link);
       link.click();
       link.remove();
-      URL.revokeObjectURL(url);
+
+      // Keep the object URL alive long enough for Edge/Chrome to begin and finish
+      // reading the generated Blob before releasing its memory.
+      window.setTimeout(() => {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+      }, 60_000);
       const total = Object.values(backup.counts as Record<string, number>).reduce((sum, count) => sum + Number(count || 0), 0);
-      setMessage(`Backup integral gerado e criptografado. ${backup.tableOrder.length} tabelas e ${total.toLocaleString("pt-BR")} registros incluídos. Guarde a senha: ela não pode ser recuperada.`);
+      setDownloadInfo({ fileName, size: blob.size, createdAt: new Date().toISOString() });
+      setMessage(`Arquivo preparado e solicitação de download enviada ao navegador. ${backup.tableOrder.length} tabelas e ${total.toLocaleString("pt-BR")} registros foram incluídos. Confira a pasta Downloads do navegador e guarde a senha: ela não pode ser recuperada.`);
+      objectUrl = null;
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Falha ao gerar o backup integral.");
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      setMessage(error instanceof Error ? error.message : "Falha ao gerar ou iniciar o download do backup integral.");
     } finally {
       setBusy(false);
     }
@@ -231,6 +251,15 @@ export default function SystemBackupMigration() {
           <button className="secondary" disabled={busy || !file || !manifest || password.length < 12} onClick={reintegrate}>{busy ? "Processando..." : "Reintegrar dados do backup"}</button>
         </div>
       </div>
+
+      {downloadInfo && (
+        <div className="settings-list" style={{ marginTop: 14 }}>
+          <div><b>Arquivo preparado</b><span>{downloadInfo.fileName}</span></div>
+          <div><b>Tamanho</b><span>{(downloadInfo.size / 1024 / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} MB</span></div>
+          <div><b>Gerado em</b><span>{new Date(downloadInfo.createdAt).toLocaleString("pt-BR")}</span></div>
+          <div><b>Próxima verificação</b><span>Confira a pasta Downloads do navegador.</span></div>
+        </div>
+      )}
 
       {manifest && (
         <div className="settings-list" style={{ marginTop: 14 }}>
