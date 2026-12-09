@@ -12,7 +12,7 @@ const saleTotal=(p:any)=>{const values=p?.valoresIDs;const gross=values&&typeof 
 
 export async function GET(){
  try{
-  await requireRole(["ADMIN","GERENTE"]);
+  await requireRole(["ADMIN","GERENTE","VENDEDOR","FINANCEIRO"]);
   const [sales,legacyRows,manualRows,historicalText,storeSettings]=await Promise.all([
    db.sale.findMany({where:{canceled:false,createdAt:{gte:new Date(Date.UTC(2026,9,17,3))}},select:{createdAt:true,total:true},orderBy:{createdAt:"desc"}}),
    db.legacyRecord.findMany({where:{source:"BEEPSTART",collectionKey:"Venda"},select:{payload:true},orderBy:{id:"asc"}}),
