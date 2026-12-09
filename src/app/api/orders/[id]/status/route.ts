@@ -36,26 +36,30 @@ export async function PATCH(req:Request,{params}:{params:Promise<{id:string}>}){
     const current=await db.opticalOrder.findUnique({where:{id}});
     if(!current) return NextResponse.json({error:"Pedido não encontrado"},{status:404});
 
-    const transitions:Record<string,string[]>={
-      ORCAMENTO:["APROVADO","CANCELADO"],
-      APROVADO:["PEDIDO","CANCELADO"],
-      PEDIDO:["AGUARDANDO_LABORATORIO","CANCELADO"],
-      AGUARDANDO_LABORATORIO:["EM_PRODUCAO","CANCELADO"],
-      EM_PRODUCAO:["RECEBIDO","CANCELADO"],
-      RECEBIDO:["CONFERENCIA","CANCELADO"],
-      CONFERENCIA:["PRONTO","RETORNO_GARANTIA","CANCELADO"],
+    // Permite avançar diretamente para etapas posteriores do fluxo operacional.
+    // Etapas especiais (cancelamento, garantia e devolução) continuam com regras próprias.
+    const forwardFlow=["ORCAMENTO","APROVADO","PEDIDO","AGUARDANDO_LABORATORIO","EM_PRODUCAO","RECEBIDO","CONFERENCIA","PRONTO","ENTREGUE"];
+    const currentIndex=forwardFlow.indexOf(current.status);
+    const targetIndex=forwardFlow.indexOf(b.status);
+    const isForwardTransition=currentIndex>=0&&targetIndex>currentIndex;
+    const specialTransitions:Record<string,string[]>={
+      ORCAMENTO:["CANCELADO"],
+      APROVADO:["CANCELADO"],
+      PEDIDO:["CANCELADO"],
+      AGUARDANDO_LABORATORIO:["CANCELADO"],
+      EM_PRODUCAO:["CANCELADO"],
+      RECEBIDO:["CANCELADO"],
+      CONFERENCIA:["RETORNO_GARANTIA","CANCELADO"],
       RETORNO_GARANTIA:["AGUARDANDO_LABORATORIO","CANCELADO"],
-      PRONTO:["ENTREGUE","CANCELADO"],
-      ENTREGUE:["DEVOLVIDO"],
-      DEVOLVIDO:[],
-      CANCELADO:[]
+      PRONTO:["CANCELADO"],
+      ENTREGUE:["DEVOLVIDO"]
     };
     if(current.status===b.status){
       return NextResponse.json(current);
     }
     if(b.status==="AGUARDANDO_LABORATORIO"&&!String(current.laboratory||"").trim()){ throw new Error("Informe o laboratório antes de enviar o pedido para produção."); }
     if(b.status==="PRONTO"&&!current.dueDate){ throw new Error("Informe a data prevista de entrega antes de marcar o pedido como pronto."); }
-    if(!transitions[current.status]?.includes(b.status)){
+    if(!isForwardTransition&&!specialTransitions[current.status]?.includes(b.status)){
       throw new Error(`Transição não permitida: ${current.status} → ${b.status}`);
     }
 
