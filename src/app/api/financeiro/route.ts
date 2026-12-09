@@ -70,7 +70,7 @@ const computePayroll=(gross:number,type:string,regime:string,other=0)=>{
 const payrollDefaults=()=>({ownerName:"Moni Becker",ownerRole:"Proprietária / Administradora",recommendationMode:"MEDIA_6_MESES",reservePercent:10,salaryRules:DEFAULT_SALARY_RULES,taxRules:DEFAULT_TAX_RULES});
 
 
-export async function GET(){
+export async function GET(req:Request){
   try{
     await requireRoleAndPermission(["ADMIN","GERENTE","FINANCEIRO"], "financeiro");
     const now=new Date();
@@ -191,7 +191,29 @@ export async function GET(){
     const historicalMonths=[...new Set<string>([...historicalMap.keys(),...aggregateMap.keys(),...operationalMap.keys()])].sort();
     const historicalBillingRows=historicalMonths.map(month=>operationalMap.get(month)||aggregateMap.get(month)||historicalMap.get(month)).map((row:any)=>({...row,total:Math.round(money(row.total)*100)/100}));
     const historicalBilling={months:historicalBillingRows,total:Math.round(historicalBillingRows.reduce((sum:number,r:any)=>sum+r.total,0)*100)/100,source:"BeepStart + MB Óptica"};
-    return NextResponse.json({accounts,sales:salesWithPayments,methods,openCash:openCashWithMovements,historicalBilling,payroll:{settings,payrollRecords,recommendation:payrollRecommendation,taxRules:(settings as any).taxRules||DEFAULT_TAX_RULES},summary:{receivable,payable,writtenOff,received,todayReceived,dueToday:dueToday.length,cashBalance:cashIn-cashOut,monthSalesCount:monthlySalesAggregate._count._all,monthRevenue:money(monthlySalesAggregate._sum.total),ticket:monthlySalesAggregate._count._all?money(monthlySalesAggregate._sum.total)/monthlySalesAggregate._count._all:0}});
+    const params=new URL(req.url).searchParams;
+    const integrityEntity=params.get("integridade")||"";
+    const integrityId=params.get("id")||"";
+    let integrityRecord:any=null;
+    if(integrityId&&integrityEntity==="CashSession"){
+      const session=await db.cashSession.findUnique({where:{id:integrityId}});
+      if(session){
+        const movements=await db.cashMovement.findMany({where:{sessionId:session.id,organizationId:session.organizationId},orderBy:{createdAt:"asc"}});
+        const entries=movements.filter((m:any)=>["ENTRADA","REFORCO"].includes(m.kind)).reduce((sum:number,m:any)=>sum+money(m.amount),0);
+        const exits=movements.filter((m:any)=>["SAIDA","SANGRIA"].includes(m.kind)).reduce((sum:number,m:any)=>sum+money(m.amount),0);
+        const expected=money(session.openingCash)+entries-exits;
+        integrityRecord={entity:"CashSession",id:session.id,session,movements,expected,closing:session.closingCash===null?null:money(session.closingCash),difference:session.closingCash===null?null:money(session.closingCash)-expected};
+      }
+    }else if(integrityId&&integrityEntity==="CashMovement"){
+      const movement=await db.cashMovement.findUnique({where:{id:integrityId}});
+      if(movement){
+        const session=await db.cashSession.findUnique({where:{id:movement.sessionId}});
+        const movements=session?await db.cashMovement.findMany({where:{sessionId:session.id,organizationId:session.organizationId},orderBy:{createdAt:"asc"}}):[];
+        const linkedSale=movement.referenceId?await db.sale.findUnique({where:{id:movement.referenceId},select:{id:true,number:true,total:true,createdAt:true,canceled:true}}):null;
+        integrityRecord={entity:"CashMovement",id:movement.id,movement,session,movements,linkedSale,referenceExists:Boolean(linkedSale)};
+      }
+    }
+    return NextResponse.json({accounts,sales:salesWithPayments,methods,openCash:openCashWithMovements,integrityRecord,historicalBilling,payroll:{settings,payrollRecords,recommendation:payrollRecommendation,taxRules:(settings as any).taxRules||DEFAULT_TAX_RULES},summary:{receivable,payable,writtenOff,received,todayReceived,dueToday:dueToday.length,cashBalance:cashIn-cashOut,monthSalesCount:monthlySalesAggregate._count._all,monthRevenue:money(monthlySalesAggregate._sum.total),ticket:monthlySalesAggregate._count._all?money(monthlySalesAggregate._sum.total)/monthlySalesAggregate._count._all:0}});
   }catch(error){return apiError(error,"Não foi possível carregar o centro financeiro.")}
 }
 
