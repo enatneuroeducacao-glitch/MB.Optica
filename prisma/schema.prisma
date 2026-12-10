@@ -630,7 +630,7 @@ unitCost Decimal @default(0) @db.Decimal(12,2)
 discount Decimal @default(0) @db.Decimal(12,2)
 total Decimal @default(0) @db.Decimal(12,2)
 sale Sale? @relation(fields: [saleId, organizationId],references: [id, organizationId],onDelete:Cascade)
-product Product? @relation(fields: [productId, organizationId],references: [id, organizationId])
+product Product? @relation(fields: [productId],references: [id])
   @@unique([id, organizationId])
 }
 model PaymentMethod {
