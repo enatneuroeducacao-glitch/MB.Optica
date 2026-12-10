@@ -121,8 +121,12 @@ export async function POST(req:Request){
 
         let unitCost=Number(item.unitCost||0);
         if(item.productId){
-          const product=await tx.product.findUnique({where:{id:item.productId}});
-          if(!product||!product.active) throw new Error("Produto não encontrado ou inativo");
+          const product=await tx.product.findUnique({where:{id:String(item.productId)}});
+          const productBelongsToTenant=product?.organizationId===tenant.organizationId;
+          const legacyProductAllowed=isOwnerInstance()&&product?.organizationId===null;
+          if(!product||!product.active||(!productBelongsToTenant&&!legacyProductAllowed)){
+            throw new Error("Produto inválido para esta venda: não encontrado, inativo ou pertencente a outra organização.");
+          }
           if(!item.description) item.description=product.description;
           if(!Number.isFinite(unitCost)||unitCost<0) unitCost=Number(product.cost);
         }
