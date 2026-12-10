@@ -89,6 +89,14 @@ export async function POST(req:Request){
       if(!Number.isFinite(unitPrice)||unitPrice<0) throw new Error("Preço de item inválido");
       return {productId:item.productId?String(item.productId):undefined,description:String(item.description||"Item óptico").trim(),kind:String(item.kind||"OUTRO").trim(),eye:item.eye?String(item.eye).trim():undefined,quantity,unitPrice};
     });
+    const productIds=Array.from(new Set(normalizedItems.map((item:any)=>item.productId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
+    if(productIds.length){
+      const allowedProducts=await db.product.findMany({
+        where:{id:{in:productIds},active:true,...(isOwnerInstance()?{OR:[{organizationId:tenant.organizationId},{organizationId:null}]}:{organizationId:tenant.organizationId})},
+        select:{id:true}
+      });
+      if(allowedProducts.length!==productIds.length) throw new Error("Um ou mais produtos selecionados estão inativos ou não pertencem à organização ativa");
+    }
     const subtotal=normalizedItems.reduce((sum:number,item:{quantity:number;unitPrice:number})=>sum+item.quantity*item.unitPrice,0);
     const discount=Number(b.discount??0);
     if(!Number.isFinite(discount)||discount<0) throw new Error("Desconto inválido");
@@ -132,7 +140,8 @@ export async function POST(req:Request){
       "Preço de item inválido",
       "Desconto inválido",
       "O desconto não pode ser maior que o subtotal",
-      "Total inválido"
+      "Total inválido",
+      "Um ou mais produtos selecionados estão inativos ou não pertencem à organização ativa"
     ]);
     if(error instanceof Error && validationMessages.has(error.message)){
       return NextResponse.json({error:"Não foi possível criar o pedido óptico.",detail:error.message},{status:400});
