@@ -474,7 +474,7 @@ reference String?
 referenceId String?
 notes String?
 createdAt DateTime @default(now())
-product Product? @relation(fields: [productId, organizationId],references: [id, organizationId])
+product Product? @relation(fields: [productId],references: [id])
 lotLinks StockMovementLot[]
   @@unique([id, organizationId])
 }
