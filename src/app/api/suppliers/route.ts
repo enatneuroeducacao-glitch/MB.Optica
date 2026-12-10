@@ -15,7 +15,7 @@ const schema=z.object({
 
 export async function GET(){
   try{
-    await requireRole(["ADMIN","GERENTE","FINANCEIRO"]);
+    await requireRole(["ADMIN","GERENTE","FINANCEIRO","VENDEDOR","LABORATORIO"]);
     const data=await db.supplier.findMany({
       where:{active:true},orderBy:{name:"asc"},take:500,
       include:{products:{where:{active:true},select:{id:true,code:true,description:true,cost:true,salePrice:true}},_count:{select:{products:true,accounts:true}}}
