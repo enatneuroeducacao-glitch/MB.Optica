@@ -69,7 +69,7 @@ function printInventorySheet(products:any[]){
   <td>${esc(p.color)}</td><td>${esc(p.frameSize)}</td><td>${esc(p.material)}</td><td>${esc(p.frameShape)}</td>
   <td class="number">${Number(p.stock||0).toLocaleString("pt-BR")}</td><td class="write"></td><td class="write"></td>
  </tr>`).join("");
- const blankRows=Array.from({length:12},()=>"<tr class='blank'><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>").join("");
+ const blankRows=Array.from({length:12},()=>"<tr class='blank'><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>").join("");
  const win=window.open("","_blank","width=1200,height=850");
  if(!win){alert("Permita pop-ups para gerar a ficha de balanço.");return;}
  win.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Balanço de estoque - MB Óptica</title><style>
@@ -90,8 +90,7 @@ function printInventorySheet(products:any[]){
  <p>Conferência física. Preencha os campos em branco para completar o cadastro ou registrar divergências. Esta ficha não altera o estoque do sistema.</p>
  <div class="meta"><div>Data da contagem:<div class="line"></div></div><div>Responsável:<div class="line"></div></div><div>Setor / localização:<div class="line"></div></div><div>Conferente:<div class="line"></div></div></div>
  <table><thead><tr>
- <th style="width:7%">Código MB</th><th style="width:8%">Código BeepStart</th><th style="width:15%">Produto / descrição</th><th style="width:8%">Marca</th><th style="width:10%">Modelo</th><th style="width:8%">Cor</th><th style="width:8%">Tamanho</th><th style="width:8%">Material</th><th style="width:8%">Formato</th><th style="width:7%">Qtd. sistema</th><th style="width:8%">Qtd. física</th><th style="width:10%">Observações</th>
- </tr></thead><tbody>${rows}${blankRows}</tbody></table>
+ <th style="width:6%">Código MB</th><th style="width:7%">Código BeepStart</th><th style="width:14%">Produto / descrição</th><th style="width:7%">Marca</th><th style="width:8%">Modelo</th><th style="width:7%">Cor</th><th style="width:7%">Tamanho</th><th style="width:7%">Material</th><th style="width:7%">Formato</th><th style="width:7%">Qtd. sistema</th><th style="width:7%">Qtd. física</th><th style="width:16%">Observações</th></tr></thead><tbody>${rows}${blankRows}</tbody></table>
  <div class="note">Linhas vazias: use para produtos não cadastrados. Informe descrição, marca, modelo, cor, tamanho, material, formato, código de origem e quantidade encontrada. Após a conferência, cadastre ou atualize os produtos no MB Gestão e autorize os ajustes de estoque separadamente.</div>
  <div class="foot"><span>Produtos relacionados: ${products.length}</span><span>Assinatura do responsável: __________________________________________</span></div>
  <script>window.onload=()=>{window.focus();window.print()}</script></body></html>`);
