@@ -23,7 +23,7 @@ export async function GET(){
     const legacyLinks=await db.legacyRecord.findMany({where:{targetEntity:"Product",targetId:{in:ids}},select:{targetId:true,status:true,legacyId:true,payload:true},orderBy:{importedAt:"desc"}});
     legacyLinks.forEach((x:any)=>{
      if(x.targetId&&!legacyByProduct.has(x.targetId)){
-      const payload=(x.payload||{}) as Record<string,any>;
+      const payload=x.payload&&typeof x.payload==="object"&&!Array.isArray(x.payload)?x.payload as Record<string,any>:{};
       const sourceCode=["codigo","code","codigoProduto","referencia","ref","sku"].map(key=>payload[key]).find(value=>value!==undefined&&value!==null&&String(value).trim()!=="");
       legacyByProduct.set(x.targetId,{...x,sourceCode:sourceCode==null?"":String(sourceCode).trim()});
      }
