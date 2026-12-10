@@ -89,7 +89,7 @@ export async function POST(req:Request){
       if(!Number.isFinite(unitPrice)||unitPrice<0) throw new Error("Preço de item inválido");
       return {productId:item.productId?String(item.productId):undefined,description:String(item.description||"Item óptico").trim(),kind:String(item.kind||"OUTRO").trim(),eye:item.eye?String(item.eye).trim():undefined,quantity,unitPrice};
     });
-    const productIds=Array.from(new Set(normalizedItems.map((item:any)=>item.productId).filter((id:any):id is string=>typeof id==="string"&&id.length>0)));
+    const productIds=Array.from(new Set<string>(normalizedItems.reduce<string[]>((ids,item:any)=>{if(typeof item.productId==="string"&&item.productId.length>0) ids.push(item.productId);return ids;},[])));
     if(productIds.length){
       const allowedProducts=await db.product.findMany({
         where:{id:{in:productIds},active:true,...(isOwnerInstance()?{OR:[{organizationId:tenant.organizationId},{organizationId:null}]}:{organizationId:tenant.organizationId})},
