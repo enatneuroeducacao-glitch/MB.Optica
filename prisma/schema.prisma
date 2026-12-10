@@ -572,7 +572,7 @@ eye String?
 quantity Decimal @default(1) @db.Decimal(12,3)
 unitPrice Decimal @default(0) @db.Decimal(12,2)
 order OpticalOrder? @relation(fields: [orderId, organizationId],references: [id, organizationId],onDelete:Cascade)
-product Product? @relation(fields: [productId, organizationId],references: [id, organizationId])
+product Product? @relation(fields: [productId],references: [id])
   @@unique([id, organizationId])
 }
 model OrderEvent {
