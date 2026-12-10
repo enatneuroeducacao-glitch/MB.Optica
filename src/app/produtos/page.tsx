@@ -64,15 +64,15 @@ function printLabels(p:any,quantity:number){
 
 function printInventorySheet(products:any[]){
  const esc=(value:any)=>String(value??"").replace(/[&<>"]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[ch]!));
- const rows=products.map((p:any)=>\`<tr>
-  <td>\${esc(p.code)}</td><td>\${esc(p.description)}</td><td>\${esc(p.brand)}</td><td>\${esc(p.model)}</td>
-  <td>\${esc(p.color)}</td><td>\${esc(p.frameSize)}</td><td>\${esc(p.material)}</td><td>\${esc(p.frameShape)}</td>
-  <td class="number">\${Number(p.stock||0).toLocaleString("pt-BR")}</td><td class="write"></td><td class="write"></td>
- </tr>\`).join("");
+ const rows=products.map((p:any)=>`<tr>
+  <td>${esc(p.code)}</td><td>${esc(p.legacyIntegration?.sourceCode||"")}</td><td>${esc(p.description)}</td><td>${esc(p.brand)}</td><td>${esc(p.model)}</td>
+  <td>${esc(p.color)}</td><td>${esc(p.frameSize)}</td><td>${esc(p.material)}</td><td>${esc(p.frameShape)}</td>
+  <td class="number">${Number(p.stock||0).toLocaleString("pt-BR")}</td><td class="write"></td><td class="write"></td>
+ </tr>`).join("");
  const blankRows=Array.from({length:12},()=>"<tr class='blank'><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>").join("");
  const win=window.open("","_blank","width=1200,height=850");
  if(!win){alert("Permita pop-ups para gerar a ficha de balanço.");return;}
- win.document.write(\`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Balanço de estoque - MB Óptica</title><style>
+ win.document.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Balanço de estoque - MB Óptica</title><style>
  @page{size:A4 landscape;margin:8mm}*{box-sizing:border-box}body{font:9px Arial,sans-serif;color:#222;margin:0}
  h1{font-size:17px;margin:0 0 3px}p{margin:3px 0 8px;color:#555}
  .meta{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:12px;margin:9px 0}
@@ -91,10 +91,10 @@ function printInventorySheet(products:any[]){
  <div class="meta"><div>Data da contagem:<div class="line"></div></div><div>Responsável:<div class="line"></div></div><div>Setor / localização:<div class="line"></div></div><div>Conferente:<div class="line"></div></div></div>
  <table><thead><tr>
  <th style="width:7%">Código MB</th><th style="width:8%">Código BeepStart</th><th style="width:15%">Produto / descrição</th><th style="width:8%">Marca</th><th style="width:10%">Modelo</th><th style="width:8%">Cor</th><th style="width:8%">Tamanho</th><th style="width:8%">Material</th><th style="width:8%">Formato</th><th style="width:7%">Qtd. sistema</th><th style="width:8%">Qtd. física</th><th style="width:10%">Observações</th>
- </tr></thead><tbody>\${rows}\${blankRows}</tbody></table>
+ </tr></thead><tbody>${rows}${blankRows}</tbody></table>
  <div class="note">Linhas vazias: use para produtos não cadastrados. Informe descrição, marca, modelo, cor, tamanho, material, formato, código de origem e quantidade encontrada. Após a conferência, cadastre ou atualize os produtos no MB Gestão e autorize os ajustes de estoque separadamente.</div>
- <div class="foot"><span>Produtos relacionados: \${products.length}</span><span>Assinatura do responsável: __________________________________________</span></div>
- <script>window.onload=()=>{window.focus();window.print()}</script></body></html>\`);
+ <div class="foot"><span>Produtos relacionados: ${products.length}</span><span>Assinatura do responsável: __________________________________________</span></div>
+ <script>window.onload=()=>{window.focus();window.print()}</script></body></html>`);
  win.document.close();
 }
 
