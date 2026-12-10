@@ -120,9 +120,23 @@ export async function POST(req:Request){
     });
     return NextResponse.json(order,{status:201});
   }catch(error){
-    if(error instanceof Error && (error.message==="UNAUTHORIZED" || error.message==="FORBIDDEN")){
-      return apiError(error,"Não foi possível criar o pedido óptico.");
+    const validationMessages=new Set([
+      "customerId é obrigatório",
+      "Cliente não encontrado ou inativo",
+      "Receita não pertence ao cliente ou à organização ativa",
+      "Vendedor não encontrado ou sem vínculo ativo com a organização",
+      "Status inicial inválido para criação do pedido",
+      "Informe o laboratório para criar o pedido diretamente como PEDIDO",
+      "O pedido precisa ter pelo menos um item",
+      "Quantidade de item inválida",
+      "Preço de item inválido",
+      "Desconto inválido",
+      "O desconto não pode ser maior que o subtotal",
+      "Total inválido"
+    ]);
+    if(error instanceof Error && validationMessages.has(error.message)){
+      return NextResponse.json({error:"Não foi possível criar o pedido óptico.",detail:error.message},{status:400});
     }
-    return NextResponse.json({error:"Não foi possível criar o pedido óptico."},{status:400});
+    return apiError(error,"Não foi possível criar o pedido óptico.");
   }
 }
