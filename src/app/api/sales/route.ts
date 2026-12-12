@@ -469,7 +469,8 @@ export async function POST(req:Request){
       return apiError(error,"Não foi possível registrar a venda.");
     }
     console.error("[sales] Sale creation failed", { errorName: error instanceof Error ? error.name : "UnknownError", code: error instanceof Prisma.PrismaClientKnownRequestError ? error.code : undefined, message: error instanceof Error ? error.message : "Unknown error" });
-    const safeMessage = error instanceof Error && !/^P\\d{4}$/.test(error.message) ? error.message : "Não foi possível registrar a venda. Consulte o identificador técnico nos logs.";\n    return NextResponse.json({error:safeMessage,code:"SALES_VALIDATION"},{status:400});
+    const safeMessage = error instanceof Error && !/^P\d{4}$/.test(error.message) ? error.message : "Não foi possível registrar a venda. Consulte o identificador técnico nos logs.";
+    return NextResponse.json({error:safeMessage,code:"SALES_VALIDATION"},{status:400});
   }
 }
 
