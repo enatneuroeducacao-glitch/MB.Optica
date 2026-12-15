@@ -74,9 +74,14 @@ export async function POST(req:Request){
         linkedOrder=await tx.opticalOrder.findUnique({where:{id:String(b.orderId)}});
         if(!linkedOrder) throw new Error("Pedido óptico não encontrado");
         if(linkedOrder.customerId!==customer.id) throw new Error("Pedido óptico não pertence ao cliente");
+        // The owner installation may contain two valid legacy shapes:
+        // (1) order.organizationId NULL after the customer was migrated to the
+        // active organization, and (2) both order and customer still NULL.
+        // The customer guard above already restricts NULL customers to the
+        // owner installation, so this exception cannot cross tenant boundaries.
         const legacyOrderForOwner = isOwnerInstance()
           && linkedOrder.organizationId===null
-          && customer.organizationId===tenant.organizationId;
+          && (customer.organizationId===tenant.organizationId || customer.organizationId===null);
         if(linkedOrder.organizationId!==customer.organizationId && !legacyOrderForOwner){
           throw new Error("O pedido óptico está vinculado a uma organização diferente da ficha do cliente. Atualize o pedido antes de finalizar a venda.");
         }
