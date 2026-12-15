@@ -160,6 +160,46 @@ async function main() {
   assert(legacyOrderSale.body.items?.length === 1, "resposta da venda devolve as linhas do pedido legado mesmo com organizationId nulo");
   assert(legacyOrderSale.body.items[0].description === "Lente CI pedido legado", "resposta da venda preserva a descrição original do item do pedido");
   assert(legacyOrderSale.body.organizationId === null, "venda vinculada mantém a chave de organização legada para respeitar a relação composta");
+  
+  // Regression: fully legacy records can have both the optical order and its
+  // customer without an organization. Only the proprietary owner installation
+  // may convert this pair; the resulting sale must preserve organizationId NULL.
+  const fullyLegacyOrder = await db.opticalOrder.create({
+    data: {
+      number: (lastOrderNumber._max.number ?? 0) + 2,
+      organizationId: null,
+      customerId: customer.id,
+      status: "PEDIDO",
+      total: 85
+    }
+  });
+  await db.opticalOrderItem.create({
+    data: {
+      orderId: fullyLegacyOrder.id,
+      organizationId: null,
+      description: "Lente CI cliente e pedido sem organização",
+      kind: "LENTE",
+      quantity: 1,
+      unitPrice: 85
+    }
+  });
+  const fullyLegacySale = await api("/api/sales", {
+    method: "POST", headers, body: JSON.stringify({
+      customerId: customer.id,
+      sellerId: user.id,
+      saleType: "PEDIDO_OPTICO",
+      orderId: fullyLegacyOrder.id,
+      items: []
+    })
+  });
+  assert(fullyLegacySale.body.orderId === fullyLegacyOrder.id, "venda aceita pedido e cliente legados sem organização na instalação proprietária");
+  assert(money(fullyLegacySale.body.total) === 85, "venda importa o total do pedido totalmente legado");
+  assert(fullyLegacySale.body.organizationId === null, "venda totalmente legada preserva organizationId nulo");
+  const fullyLegacySaleItem = await db.saleItem.findFirst({
+    where: { saleId: fullyLegacySale.body.id, organizationId: null }
+  });
+  assert(fullyLegacySaleItem?.description === "Lente CI cliente e pedido sem organização", "item do pedido totalmente legado persiste na venda");
+
 
   const prescription = await api("/api/prescriptions", {
     method: "POST", headers, body: JSON.stringify({
